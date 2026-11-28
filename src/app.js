@@ -6,6 +6,7 @@ const Koa = require('koa');
 const bodyParser = require('koa-bodyparser');
 const prisma = require('./config/database');
 const router = require('./routes');
+const authenticate = require('./middlewares/authMiddleware');
 
 const app = new Koa();
 const PORT = process.env.PORT || 3000;
@@ -28,11 +29,38 @@ app.use(router.routes());
 app.use(router.allowedMethods());
 app.use(async (ctx, next) => {
   if (!ctx.path.startsWith('/uploads/')) return next();
+  await authenticate(ctx, async () => {});
+  if (!ctx.state.user) return;
+
   const uploadRoot = path.resolve(__dirname, '../uploads');
-  const requestedPath = path.resolve(uploadRoot, ctx.path.slice('/uploads/'.length));
+  const relPath = ctx.path.slice('/uploads/'.length);
+  const requestedPath = path.resolve(uploadRoot, relPath);
   if (!requestedPath.startsWith(`${uploadRoot}${path.sep}`) || !fs.existsSync(requestedPath)) {
     ctx.throw(404, 'Berkas tidak ditemukan');
   }
+
+  const { role, nim } = ctx.state.user;
+  if (role !== 'admin') {
+    const dbPath = `/uploads/${relPath.replace(/\\/g, '/')}`;
+    let ownerRow = null;
+    if (relPath.startsWith('foto_wajah/')) {
+      const [row] = await prisma.$queryRaw`
+        SELECT p.nim, u.fasil_id FROM presensi p JOIN \`user\` u ON u.nim = p.nim
+        WHERE p.foto_wajah = ${dbPath} LIMIT 1`;
+      ownerRow = row;
+    } else if (relPath.startsWith('bukti_izin/')) {
+      const [row] = await prisma.$queryRaw`
+        SELECT i.nim, u.fasil_id FROM izin i JOIN \`user\` u ON u.nim = i.nim
+        WHERE i.file_bukti = ${dbPath} LIMIT 1`;
+      ownerRow = row;
+    }
+    const allowed = ownerRow && (
+      (role === 'penghuni' && ownerRow.nim === nim) ||
+      (role === 'fasil' && ownerRow.fasil_id === nim)
+    );
+    if (!allowed) ctx.throw(403, 'Anda tidak memiliki akses ke berkas ini');
+  }
+
   ctx.type = path.extname(requestedPath);
   ctx.set('X-Content-Type-Options', 'nosniff');
   ctx.body = fs.createReadStream(requestedPath);

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { api } from '../api.js';
 import { STATUS_LABEL } from '../utils.js';
 
 const ToastContext = createContext(() => {});
@@ -107,4 +108,45 @@ export function useFetch(loader, deps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
   return { ...state, reload: () => setTick(t => t + 1) };
+}
+
+export function AuthImage({ src, alt, className, onClick }) {
+  const [blobUrl, setBlobUrl] = useState('');
+  useEffect(() => {
+    if (!src) return undefined;
+    let active = true;
+    let createdUrl = '';
+    api.fetchBlobUrl(src)
+      .then(url => {
+        if (active) { createdUrl = url; setBlobUrl(url); }
+        else URL.revokeObjectURL(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [src]);
+  if (!blobUrl) return <span className="muted small">Memuat...</span>;
+  return <img src={blobUrl} alt={alt} className={className} onClick={onClick} />;
+}
+
+export function AuthFileLink({ href, children, className = 'link small' }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const open = async e => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const url = await api.fetchBlobUrl(href);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (err) {
+      toast(err.message || 'Gagal membuka berkas.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <a href={href} className={className} onClick={open}>{busy ? 'Membuka...' : children}</a>;
 }

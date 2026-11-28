@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
+import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Modal } from './ui.jsx';
+import { Modal, useToast } from './ui.jsx';
 
 const Logo = ({ size = 38 }) => (
   <img
@@ -47,6 +48,7 @@ const NAV = {
 export default function Layout() {
   const { user, logout } = useAuth();
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -128,11 +130,13 @@ export default function Layout() {
             <span className="header-subtitle">Sistem Informasi Presensi Digital Mahasiswa</span>
           </div>
           <div className="user-profile">
-            <div className="avatar">{user.name.slice(0, 1).toUpperCase()}</div>
-            <div className="user-info">
-              <span className="user-name">{user.name}</span>
-              <span className="user-role">{user.roleTitle} • {user.nim}</span>
-            </div>
+            <button type="button" className="user-profile-btn" onClick={() => setShowProfile(true)} title="Profil & Ubah Password">
+              <div className="avatar">{user.name.slice(0, 1).toUpperCase()}</div>
+              <div className="user-info">
+                <span className="user-name">{user.name}</span>
+                <span className="user-role">{user.roleTitle} • {user.nim}</span>
+              </div>
+            </button>
             <button className="btn btn-outline btn-sm" onClick={() => setConfirmLogout(true)}>Keluar ↵</button>
           </div>
         </header>
@@ -140,6 +144,7 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+      {showProfile && <ProfileModal user={user} onClose={() => setShowProfile(false)} />}
       {confirmLogout && (
         <Modal title="Konfirmasi Keluar" onClose={() => setConfirmLogout(false)}>
           <p>Apakah Anda yakin ingin keluar dari akun <strong>{user.name}</strong>?</p>
@@ -150,5 +155,67 @@ export default function Layout() {
         </Modal>
       )}
     </div>
+  );
+}
+
+function ProfileModal({ user, onClose }) {
+  const toast = useToast();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async e => {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) return toast('Konfirmasi password baru tidak cocok.', 'warning');
+    setBusy(true);
+    try {
+      await api.patch('/auth/password', { currentPassword, newPassword });
+      toast('Password berhasil diperbarui.');
+      onClose();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Profil & Keamanan Akun" onClose={onClose}>
+      <div className="profile-summary">
+        <div><strong>{user.name}</strong> <span className={`pill role-${user.role}`}>{user.roleTitle}</span></div>
+        <div className="muted small">NIM/NIP: {user.nim} • {user.email}</div>
+        {user.role === 'penghuni' && (
+          <div className="muted small" style={{ marginTop: 4 }}>
+            Kamar: {user.kamar ? `${user.kamar.gedung} / ${user.kamar.no_kamar} (Lt. ${user.kamar.lantai})` : 'Belum ditentukan'}
+            {' • '}Fasil: {user.fasilNama || 'Belum ditentukan'}
+          </div>
+        )}
+        {user.role === 'fasil' && (
+          <div className="muted small" style={{ marginTop: 4 }}>
+            Gedung Binaan: {user.gedung || 'Belum ditempatkan'}
+          </div>
+        )}
+      </div>
+      <form onSubmit={submit} style={{ marginTop: 14 }}>
+        <h4 style={{ marginBottom: 10 }}>Ubah Password</h4>
+        <label className="form-group">
+          <span className="form-label">Password saat ini *</span>
+          <input type="password" className="form-input" required value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} />
+        </label>
+        <label className="form-group">
+          <span className="form-label">Password baru * (min. 6 karakter)</span>
+          <input type="password" className="form-input" required minLength={6} value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+        </label>
+        <label className="form-group">
+          <span className="form-label">Konfirmasi password baru *</span>
+          <input type="password" className="form-input" required minLength={6} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+        </label>
+        <div className="btn-row">
+          <button type="button" className="btn btn-outline" onClick={onClose}>Tutup</button>
+          <button className="btn btn-primary grow" disabled={busy}>{busy ? 'Menyimpan...' : 'Simpan Password'}</button>
+        </div>
+      </form>
+    </Modal>
   );
 }

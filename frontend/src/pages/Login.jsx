@@ -48,7 +48,7 @@ export default function Login() {
 
           <div className="form-group">
             <label htmlFor="login-identifier" className="form-label">
-              <span>NIM</span>
+              <span>NIM / NIP / Email</span>
             </label>
             <div className="input-with-icon">
               <span className="input-icon" aria-hidden="true">
@@ -62,7 +62,7 @@ export default function Login() {
                 className="form-input has-icon"
                 value={nim}
                 onChange={e => setNim(e.target.value)}
-                placeholder="Masukkan NIM Anda"
+                placeholder="Masukkan NIM, NIP, atau email"
                 required
                 autoFocus
               />

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Empty, ErrorBox, Loading, PageHeader, ProgressBar, StatCard, useFetch, useToast } from '../../components/ui.jsx';
+import { AuthFileLink, Empty, ErrorBox, Loading, PageHeader, ProgressBar, StatCard, useFetch, useToast } from '../../components/ui.jsx';
 import { SESI_LABEL, fmtDate, fmtMinutes } from '../../utils.js';
 
 export default function FasilDashboard() {
@@ -61,7 +61,7 @@ export default function FasilDashboard() {
                   <strong>{r.nama}</strong> <span className="muted small">• {r.nim}</span>
                   <div className="small">Tanggal izin: <b>{fmtDate(r.tanggal)}</b> <span className="muted">(diajukan {r.diajukan})</span></div>
                   <div className="muted small">{r.alasan}</div>
-                  {r.file_bukti && <a className="link small" href={r.file_bukti} target="_blank" rel="noreferrer">📎 Lihat berkas bukti</a>}
+                  {r.file_bukti && <AuthFileLink href={r.file_bukti}>📎 Lihat berkas bukti</AuthFileLink>}
                 </div>
                 <div className="approval-actions">
                   <button className="btn btn-primary btn-sm" disabled={busyId === r.id} onClick={() => decide(r.id, 'disetujui')}>Setujui</button>

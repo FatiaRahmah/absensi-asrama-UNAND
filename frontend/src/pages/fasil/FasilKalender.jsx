@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Empty, ErrorBox, Loading, Modal, PageHeader, StatCard, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
+import { AuthFileLink, Empty, ErrorBox, Loading, Modal, PageHeader, StatCard, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
 import { MONTHS_LONG, fmtDate, pad } from '../../utils.js';
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -116,7 +116,7 @@ export default function FasilKalender() {
                   <tr key={i.id}>
                     <td>{fmtDate(i.tanggal)}</td><td className="muted small">{i.diajukan}</td>
                     <td className="small">{i.alasan}</td>
-                    <td>{i.file_bukti ? <a className="link" href={i.file_bukti} target="_blank" rel="noreferrer">Buka berkas</a> : '-'}</td>
+                    <td>{i.file_bukti ? <AuthFileLink href={i.file_bukti} className="link">Buka berkas</AuthFileLink> : '-'}</td>
                     <td><StatusPill status={i.status_izin} /></td>
                   </tr>
                 ))}

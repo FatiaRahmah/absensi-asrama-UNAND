@@ -21,14 +21,17 @@ router.get('/health', async (ctx) => {
 });
 router.post('/auth/login', authController.login);
 router.get('/auth/me', authenticate, authController.me);
+router.patch('/auth/password', authenticate, authController.changePassword);
 router.get('/users', authenticate, allowRoles('admin'), adminController.listUsers);
 router.post('/users', authenticate, allowRoles('admin'), adminController.createUser);
 router.put('/users/:nim', authenticate, allowRoles('admin'), adminController.updateUser);
 router.delete('/users/:nim', authenticate, allowRoles('admin'), adminController.deleteUser);
 router.get('/gedung', authenticate, allowRoles('admin', 'fasil'), adminController.listGedung);
 router.post('/gedung', authenticate, allowRoles('admin'), adminController.createGedung);
+router.put('/gedung/:id', authenticate, allowRoles('admin'), adminController.updateGedung);
+router.delete('/gedung/:id', authenticate, allowRoles('admin'), adminController.deleteGedung);
 router.post('/kamar', authenticate, allowRoles('admin'), adminController.createKamar);
-router.delete('/kamar/:id', authenticate, allowRoles('admin'), adminController.deleteKamar);
+router.put('/kamar/:id', authenticate, allowRoles('admin'), adminController.updateKamar);
 router.get('/residents', authenticate, allowRoles('admin', 'fasil'), adminController.listResidents);
 router.get('/presensi', authenticate, presensiController.list);
 router.get('/presensi/config', authenticate, allowRoles('penghuni'), presensiController.config);

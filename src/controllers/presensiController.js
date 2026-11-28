@@ -5,19 +5,25 @@ const prisma = require('../config/database');
 const { checkAsramaRadius } = require('../utils/geoCheck');
 const { SESI, ensureAlpa } = require('../utils/attendance');
 
-let demoModeEnabled = process.env.PRESENSI_DEMO_MODE === 'true';
+const demoModeDefault = process.env.PRESENSI_DEMO_MODE === 'true';
+const demoModeUsers = new Map();
 const demoModeAvailable = process.env.NODE_ENV !== 'production';
 
+function isDemoModeFor(nim) {
+	if (!demoModeAvailable) return false;
+	return demoModeUsers.has(nim) ? demoModeUsers.get(nim) : demoModeDefault;
+}
+
 async function config(ctx) {
-	ctx.body = { available: demoModeAvailable, demoMode: demoModeAvailable && demoModeEnabled };
+	ctx.body = { available: demoModeAvailable, demoMode: isDemoModeFor(ctx.state.user.nim) };
 }
 
 async function setDemoMode(ctx) {
 	if (!demoModeAvailable) ctx.throw(403, 'Mode demo tidak tersedia di lingkungan production');
 	const { enabled } = ctx.request.body || {};
 	if (typeof enabled !== 'boolean') ctx.throw(400, 'Status mode demo tidak valid');
-	demoModeEnabled = enabled;
-	ctx.body = { available: true, demoMode: demoModeEnabled };
+	demoModeUsers.set(ctx.state.user.nim, enabled);
+	ctx.body = { available: true, demoMode: enabled };
 }
 
 async function list(ctx) {
@@ -71,7 +77,7 @@ async function list(ctx) {
 async function create(ctx) {
 	const { jenis_presensi, lat, long, foto, waktu_simulasi } = ctx.request.body || {};
 	if (!SESI[jenis_presensi]) ctx.throw(400, 'Sesi presensi tidak valid');
-	if (waktu_simulasi && (!demoModeAvailable || !demoModeEnabled)) ctx.throw(403, 'Simulasi waktu hanya tersedia dalam mode demo');
+	if (waktu_simulasi && !isDemoModeFor(ctx.state.user.nim)) ctx.throw(403, 'Simulasi waktu hanya tersedia dalam mode demo');
 	if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(long))) {
 		ctx.throw(400, 'Lokasi perangkat wajib diizinkan');
 	}
@@ -94,15 +100,18 @@ async function create(ctx) {
 		const [hour, minute] = timePart.split(':').map(Number);
 		const checkDate = new Date(Date.UTC(year, month - 1, day, hour, minute));
 		if (checkDate.toISOString().slice(0, 16) !== waktu_simulasi) ctx.throw(400, 'Waktu simulasi tidak valid');
-		now = new Date(Date.UTC(year, month - 1, day, hour - 7, minute));
-		today = datePart;
-		clock = `${timePart}:00`;
+		// In demo mode, keep real current time; otherwise use simulated time
+		if (!isDemoModeFor(ctx.state.user.nim)) {
+			now = new Date(Date.UTC(year, month - 1, day, hour - 7, minute));
+			today = datePart;
+			clock = `${timePart}:00`;
+		}
 	}
 	const minutes = waktu_simulasi
 		? Number(waktu_simulasi.slice(11, 13)) * 60 + Number(waktu_simulasi.slice(14, 16))
 		: now.getHours() * 60 + now.getMinutes();
 	const session = SESI[jenis_presensi];
-	if (minutes < session.start || minutes > session.end) {
+	if (!isDemoModeFor(ctx.state.user.nim) && (minutes < session.start || minutes > session.end)) {
 		ctx.throw(400, 'Presensi hanya dapat dikirim pada jadwal sesi yang aktif');
 	}
 

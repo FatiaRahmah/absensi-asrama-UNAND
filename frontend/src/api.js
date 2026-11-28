@@ -54,5 +54,13 @@ export const api = {
     link.download = filename;
     link.click();
     URL.revokeObjectURL(url);
+  },
+  async fetchBlobUrl(url) {
+    const token = getToken();
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const response = await fetch(url, { headers });
+    if (response.status === 401) onUnauthorized();
+    if (!response.ok) throw new Error('Gagal memuat berkas');
+    return URL.createObjectURL(await response.blob());
   }
 };

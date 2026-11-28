@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Empty, ErrorBox, Loading, Modal, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
+import { AuthImage, Empty, ErrorBox, Loading, Modal, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
 import { SESI_LABEL, fmtDate, mapsUrl, monthEnd, monthStart } from '../../utils.js';
 
 const FILTER_KEYS = ['from', 'to', 'gedung_id', 'kamar_id', 'sesi', 'fasil_id', 'q', 'fasil_q', 'status'];
@@ -216,7 +216,7 @@ function RiwayatTab({ filters, page, update }) {
                     <td className="small">{r.gedung ? `${r.gedung} / ${r.kamar}` : '-'}</td>
                     <td>{SESI_LABEL[r.sesi]}</td>
                     <td><StatusPill status={r.status} /></td>
-                    <td>{r.foto ? <img className="thumb" src={r.foto} alt={`Foto ${r.nama}`} onClick={() => setPhoto(r)} /> : '-'}</td>
+                    <td>{r.foto ? <AuthImage className="thumb" src={r.foto} alt={`Foto ${r.nama}`} onClick={() => setPhoto(r)} /> : '-'}</td>
                     <td className="small">{r.lat !== null ? (
                       <>{r.jarak !== null ? `${r.jarak} m dari gedung` : 'Titik tidak diketahui'}<br />
                         <a className="link" href={mapsUrl(r.lat, r.lng)} target="_blank" rel="noreferrer">Lihat peta ↗</a></>
@@ -241,7 +241,7 @@ function RiwayatTab({ filters, page, update }) {
 
       {photo && (
         <Modal title={`${photo.nama} • ${fmtDate(photo.tanggal)} ${photo.jam}`} onClose={() => setPhoto(null)} wide>
-          <img className="photo-full" src={photo.foto} alt={`Foto presensi ${photo.nama}`} />
+          <AuthImage className="photo-full" src={photo.foto} alt={`Foto presensi ${photo.nama}`} />
           <p className="muted small">Koordinat: {photo.lat}, {photo.lng} {photo.jarak !== null && `• ${photo.jarak} m dari titik gedung`}</p>
         </Modal>
       )}

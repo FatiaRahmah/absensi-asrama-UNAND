@@ -47,6 +47,8 @@ export default function Presensi() {
   const [facing, setFacing] = useState('user');
   const [cameraOn, setCameraOn] = useState(false);
   const [camError, setCamError] = useState('');
+  const [previewPhoto, setPreviewPhoto] = useState(null);
+  const [gps, setGps] = useState({ status: 'checking', coords: null, message: 'Memeriksa lokasi perangkat...' });
   const [now, setNow] = useState(new Date());
   const [busy, setBusy] = useState(false);
   const history = useFetch(() => api.get('/presensi'), []);
@@ -83,6 +85,26 @@ export default function Presensi() {
     return () => streamRef.current?.getTracks().forEach(t => t.stop());
   }, [startCamera]);
 
+  const checkGps = useCallback(async () => {
+    setGps({ status: 'checking', coords: null, message: 'Mengambil koordinat GPS...' });
+    try {
+      const coords = await getPosition();
+      setGps({
+        status: 'ready',
+        coords,
+        message: `GPS siap (${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)})`
+      });
+      return coords;
+    } catch (err) {
+      setGps({ status: 'error', coords: null, message: err.message });
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    checkGps();
+  }, [checkGps]);
+
   const session = currentSession(demoMode && simulatedAt ? new Date(`${simulatedAt}:00+07:00`) : now);
   const activeSession = demoMode ? simulatedSession : session.key;
   const today = demoMode && simulatedAt ? simulatedAt.slice(0, 10) : todayKey();
@@ -110,27 +132,37 @@ export default function Presensi() {
     }
   };
 
-  const capture = async () => {
+  const takeSnapshot = () => {
     const video = videoRef.current;
-    if (!cameraOn || !video || video.readyState < 2) return toast('Aktifkan kamera sebelum mengirim presensi.', 'warning');
+    if (!cameraOn || !video || video.readyState < 2) return toast('Aktifkan kamera sebelum mengambil foto.', 'warning');
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    if (facing === 'user') {
+      ctx.scale(-1, 1);
+      ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
+    } else {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    }
+    ctx.restore();
+    setPreviewPhoto(canvas.toDataURL('image/jpeg', 0.85));
+  };
+
+  const submitPhoto = async () => {
+    if (!previewPhoto) return;
     setBusy(true);
     try {
       const coords = demoMode
         ? { latitude: Number(simulatedGps.lat), longitude: Number(simulatedGps.long) }
-        : await getPosition();
-      const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 480;
-      const ctx = canvas.getContext('2d');
-      ctx.save();
-      ctx.scale(-1, 1);
-      ctx.drawImage(video, -canvas.width, 0, canvas.width, canvas.height);
-      ctx.restore();
+        : (await checkGps()) || (() => { throw new Error('Izinkan akses lokasi perangkat untuk melakukan presensi'); })();
       await api.post('/presensi', {
         jenis_presensi: activeSession, lat: coords.latitude, long: coords.longitude,
-        ...(demoMode ? { waktu_simulasi: simulatedAt } : {}), foto: canvas.toDataURL('image/jpeg', 0.85)
+        ...(demoMode ? { waktu_simulasi: simulatedAt } : {}), foto: previewPhoto
       });
       toast('Presensi berhasil dicatat.');
+      setPreviewPhoto(null);
       history.reload();
     } catch (err) {
       toast(err.message, 'error');
@@ -209,15 +241,35 @@ export default function Presensi() {
               </div>
             </div>}
             <div className="camera-view">
-              <video ref={videoRef} autoPlay playsInline muted className="mirror" />
-              {!cameraOn && <div className="camera-placeholder">{camError || 'Mengaktifkan kamera...'}</div>}
-              <div className="face-guide" />
+              <video ref={videoRef} autoPlay playsInline muted className={facing === 'user' ? 'mirror' : ''} style={{ display: previewPhoto ? 'none' : 'block' }} />
+              {previewPhoto && <img src={previewPhoto} alt="Pratinjau foto presensi" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
+              {!cameraOn && !previewPhoto && <div className="camera-placeholder">{camError || 'Mengaktifkan kamera...'}</div>}
+              {!previewPhoto && <div className="face-guide" />}
             </div>
+            {!demoMode && (
+              <div className={`gps-status ${gps.status}`} role="status">
+                <span>{gps.status === 'ready' ? '📍' : gps.status === 'error' ? '⚠️' : '⏳'} {gps.message}</span>
+                {gps.status !== 'checking' && (
+                  <button type="button" className="btn btn-outline btn-sm" onClick={checkGps}>Perbarui GPS</button>
+                )}
+              </div>
+            )}
             <div className="btn-row">
-              <button id="btn-capture" className="btn btn-primary grow" disabled={disabled} onClick={capture}>
-                {busy ? 'Memproses...' : buttonText}
-              </button>
-              <button className="btn btn-outline" onClick={() => setFacing(f => (f === 'user' ? 'environment' : 'user'))}>Ganti Kamera</button>
+              {previewPhoto ? (
+                <>
+                  <button type="button" className="btn btn-outline" disabled={busy} onClick={() => setPreviewPhoto(null)}>Ulangi Foto</button>
+                  <button id="btn-capture" type="button" className="btn btn-primary grow" disabled={busy} onClick={submitPhoto}>
+                    {busy ? 'Mengirim...' : 'Kirim Presensi'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button id="btn-capture" className="btn btn-primary grow" disabled={disabled} onClick={takeSnapshot}>
+                    {busy ? 'Memproses...' : buttonText}
+                  </button>
+                  <button className="btn btn-outline" onClick={() => setFacing(f => (f === 'user' ? 'environment' : 'user'))}>Ganti Kamera</button>
+                </>
+              )}
             </div>
             <p className="muted small">Lokasi perangkat dan foto akan disimpan sebagai bukti. Presensi sah bila berada ≤ 30 m dari titik gedung.</p>
           </div>

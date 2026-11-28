@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api.js';
-import { Empty, Loading, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
+import { AuthFileLink, Empty, Loading, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
 import { SESI_LABEL, fmtDate, todayKey } from '../../utils.js';
 
 const CATEGORIES = ['Tugas / Kegiatan Akademik Kampus', 'Sakit / Alasan Medis', 'Acara Keluarga / Darurat', 'Lainnya'];
@@ -10,6 +10,8 @@ export default function RiwayatPenghuni() {
   const izin = useFetch(() => api.get('/izin'), []);
   const presensi = useFetch(() => api.get('/presensi'), []);
   const [form, setForm] = useState({ tanggal: todayKey(), kategori: CATEGORIES[0], alasan: '', file: null });
+  const [statusFilter, setStatusFilter] = useState('');
+  const [sesiFilter, setSesiFilter] = useState('');
   const [busy, setBusy] = useState(false);
 
   const submit = async e => {
@@ -76,7 +78,7 @@ export default function RiwayatPenghuni() {
                   <div>
                     <strong>{fmtDate(r.tanggal)}</strong>
                     <div className="muted small clamp">{r.alasan}</div>
-                    {r.file_bukti && <a className="link small" href={r.file_bukti} target="_blank" rel="noreferrer">Lihat bukti</a>}
+                    {r.file_bukti && <AuthFileLink href={r.file_bukti}>Lihat bukti</AuthFileLink>}
                   </div>
                   <StatusPill status={r.status_izin} />
                 </li>
@@ -87,25 +89,50 @@ export default function RiwayatPenghuni() {
       </div>
 
       <div className="card">
-        <h3>Riwayat Presensi</h3>
-        {presensi.loading ? <Loading /> : !presensi.data?.records.length ? <Empty>Belum ada riwayat presensi.</Empty> : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead><tr><th>Tanggal</th><th>Sesi</th><th>Jam</th><th>Status</th><th>Keterangan</th></tr></thead>
-              <tbody>
-                {presensi.data.records.map(r => (
-                  <tr key={r.id}>
-                    <td>{fmtDate(r.tanggal)}</td>
-                    <td>{SESI_LABEL[r.jenis_presensi]}</td>
-                    <td>{r.jam || '-'}</td>
-                    <td><StatusPill status={r.status} /></td>
-                    <td className="muted small">{r.keterangan || '-'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <div className="card-head">
+          <h3>Riwayat Presensi</h3>
+          <div className="filter-bar inline" style={{ marginBottom: 0 }}>
+            <select className="form-select" value={sesiFilter} onChange={e => setSesiFilter(e.target.value)}>
+              <option value="">Semua sesi</option>
+              <option value="subuh">Subuh</option>
+              <option value="malam">Malam</option>
+            </select>
+            <select className="form-select" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <option value="">Semua status</option>
+              <option value="hadir">Hadir</option>
+              <option value="terlambat">Terlambat</option>
+              <option value="izin">Izin</option>
+              <option value="alpa">Alpa</option>
+            </select>
           </div>
-        )}
+        </div>
+        {(() => {
+          const rows = (presensi.data?.records || []).filter(r =>
+            (!statusFilter || r.status === statusFilter) &&
+            (!sesiFilter || r.jenis_presensi === sesiFilter)
+          );
+          if (presensi.loading) return <Loading />;
+          if (!presensi.data?.records.length) return <Empty>Belum ada riwayat presensi.</Empty>;
+          if (!rows.length) return <Empty>Tidak ada riwayat yang cocok dengan filter.</Empty>;
+          return (
+            <div className="table-wrap">
+              <table className="table">
+                <thead><tr><th>Tanggal</th><th>Sesi</th><th>Jam</th><th>Status</th><th>Keterangan</th></tr></thead>
+                <tbody>
+                  {rows.map(r => (
+                    <tr key={r.id}>
+                      <td>{fmtDate(r.tanggal)}</td>
+                      <td>{SESI_LABEL[r.jenis_presensi]}</td>
+                      <td>{r.jam || '-'}</td>
+                      <td><StatusPill status={r.status} /></td>
+                      <td className="muted small">{r.keterangan || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        })()}
       </div>
     </>
   );
