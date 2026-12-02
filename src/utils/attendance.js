@@ -47,27 +47,56 @@ function focusSession(now = new Date()) {
  */
 async function ensureAlpa(now = new Date(), backfillDays = 1) {
 	const todayKeyNow = toDateKey(now);
-	// Hari-hari sebelumnya: semua sesi sudah pasti berakhir (menutup celah saat server mati).
+	let total = 0;
+	// Hari-hari sebelumnya: semua sesi sudah pasti berakhir.
 	for (let i = backfillDays; i >= 1; i--) {
-		await insertAlpa(addDays(todayKeyNow, -i), Object.keys(SESI));
+		total += await insertAlpa(addDays(todayKeyNow, -i), Object.keys(SESI));
 	}
 	const minutes = minutesOf(now);
-	await insertAlpa(todayKeyNow, Object.entries(SESI).filter(([, s]) => minutes > s.end).map(([k]) => k));
+	total += await insertAlpa(todayKeyNow, Object.entries(SESI).filter(([, s]) => minutes > s.end).map(([k]) => k));
+	return total;
+}
+
+/**
+ * Mengejar semua sesi yang terlewat selama server mati, berapa hari pun. Seorang penghuni
+ * dihitung alpa sejak akunnya dibuat ATAU sejak presensi pertamanya (mana yang lebih awal,
+ * karena created_at bisa lebih baru dari data lama). Idempoten, aman dijalankan tiap start.
+ */
+async function catchUpAlpa(now = new Date()) {
+	const [row] = await prisma.$queryRaw`
+		SELECT DATE_FORMAT(LEAST(
+			MIN(DATE(u.created_at)),
+			COALESCE((SELECT MIN(p.tanggal) FROM presensi p JOIN \`user\` x ON x.nim = p.nim
+			          WHERE x.role = 'penghuni' AND x.aktif = 1), MIN(DATE(u.created_at)))
+		), '%Y-%m-%d') AS mulai
+		FROM \`user\` u WHERE u.role = 'penghuni' AND u.aktif = 1`;
+	const todayKeyNow = toDateKey(now);
+	let total = 0;
+	if (row?.mulai) {
+		for (let day = row.mulai; day < todayKeyNow; day = addDays(day, 1)) {
+			total += await insertAlpa(day, Object.keys(SESI));
+		}
+	}
+	total += await ensureAlpa(now, 0);
+	return total;
 }
 
 async function insertAlpa(today, sesiKeys) {
+	let inserted = 0;
 	for (const key of sesiKeys) {
 		const s = SESI[key];
-		await prisma.$executeRawUnsafe(
+		const sessionEnd = `${today} ${s.endTime}`;
+		inserted += await prisma.$executeRawUnsafe(
 			`INSERT INTO presensi (nim, tanggal, jam, waktu, status, sesi, keterangan)
 			 SELECT u.nim, ?, ?, ?, 'alpa', ?, 'Otomatis: tidak melakukan presensi'
 			 FROM \`user\` u
 			 WHERE u.role = 'penghuni' AND u.aktif = 1
-			   AND NOT EXISTS (SELECT 1 FROM presensi p WHERE p.nim = u.nim AND p.tanggal = ? AND p.sesi = ?
-			     AND (p.keterangan IS NULL OR p.keterangan NOT LIKE '%DEMO%'))`,
-			today, s.endTime, `${today} ${s.endTime}`, key, today, key
+			   AND (u.created_at <= ? OR EXISTS (SELECT 1 FROM presensi p0 WHERE p0.nim = u.nim AND p0.tanggal <= ?))
+			   AND NOT EXISTS (SELECT 1 FROM presensi p WHERE p.nim = u.nim AND p.tanggal = ? AND p.sesi = ?)`,
+			today, s.endTime, sessionEnd, key, sessionEnd, today, today, key
 		);
 	}
+	return inserted;
 }
 
 /** Terapkan izin yang disetujui: alpa pada tanggal itu menjadi izin, sesi kosong diisi status izin. */
@@ -83,13 +112,12 @@ async function applyIzin(nim, tanggal, alasan) {
 		await prisma.$executeRawUnsafe(
 			`INSERT INTO presensi (nim, tanggal, jam, waktu, status, sesi, keterangan)
 			 SELECT ?, ?, ?, ?, 'izin', ?, ?
-			 WHERE NOT EXISTS (SELECT 1 FROM presensi WHERE nim = ? AND tanggal = ? AND sesi = ?
-			   AND (keterangan IS NULL OR keterangan NOT LIKE '%DEMO%'))`,
+			 WHERE NOT EXISTS (SELECT 1 FROM presensi WHERE nim = ? AND tanggal = ? AND sesi = ?)`,
 			nim, tanggal, s.endTime, `${tanggal} ${s.endTime}`, key, keterangan, nim, tanggal, key
 		);
 	}
 }
 
 module.exports = {
-	SESI, num, toDateKey, todayKey, addDays, percent, sessionStatus, focusSession, ensureAlpa, applyIzin
+	SESI, num, toDateKey, todayKey, addDays, percent, sessionStatus, focusSession, ensureAlpa, catchUpAlpa, applyIzin
 };

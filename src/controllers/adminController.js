@@ -150,14 +150,6 @@ async function updateUser(ctx) {
 	ctx.body = { user: await fetchUser(nim) };
 }
 
-async function deleteUser(ctx) {
-	const { nim } = ctx.params;
-	if (nim === ctx.state.user.nim) ctx.throw(400, 'Anda tidak dapat menghapus akun sendiri');
-	await prisma.$executeRaw`UPDATE \`user\` SET fasil_id = NULL WHERE fasil_id = ${nim}`;
-	await prisma.$executeRaw`DELETE FROM \`user\` WHERE nim = ${nim}`;
-	ctx.body = { success: true };
-}
-
 async function listGedung(ctx) {
 	const gedungs = await prisma.$queryRaw`SELECT id, nama AS nama_gedung, nama FROM gedung ORDER BY nama`;
 	const kamars = await prisma.$queryRaw`
@@ -199,26 +191,6 @@ async function updateGedung(ctx) {
 	`;
 	if (existing) ctx.throw(409, `Gedung "${nama}" sudah terdaftar`);
 	await prisma.$executeRaw`UPDATE gedung SET nama = ${nama} WHERE id = ${id}`;
-	ctx.body = { success: true };
-}
-
-async function deleteGedung(ctx) {
-	const id = Number(ctx.params.id);
-	const [activeOccupancy] = await prisma.$queryRaw`
-		SELECT COUNT(*) AS c FROM \`user\` u
-		JOIN kamar k ON k.id = u.kamar_id
-		WHERE k.gedung_id = ${id} AND u.role = 'penghuni' AND u.aktif = 1
-	`;
-	if (Number(activeOccupancy.c) > 0) {
-		ctx.throw(409, 'Gedung masih memiliki kamar yang ditempati penghuni aktif');
-	}
-	await prisma.$executeRaw`
-		UPDATE \`user\` u JOIN kamar k ON k.id = u.kamar_id
-		SET u.kamar_id = NULL
-		WHERE k.gedung_id = ${id}
-	`;
-	await prisma.$executeRaw`UPDATE \`user\` SET gedung_id = NULL WHERE gedung_id = ${id}`;
-	await prisma.$executeRaw`DELETE FROM gedung WHERE id = ${id}`;
 	ctx.body = { success: true };
 }
 
@@ -279,6 +251,6 @@ async function updateKamar(ctx) {
 }
 
 module.exports = {
-	listUsers, listResidents, createUser, updateUser, deleteUser,
-	listGedung, createGedung, updateGedung, deleteGedung, createKamar, updateKamar
+	listUsers, listResidents, createUser, updateUser,
+	listGedung, createGedung, updateGedung, createKamar, updateKamar
 };

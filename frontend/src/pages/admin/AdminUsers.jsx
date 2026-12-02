@@ -17,7 +17,6 @@ export default function AdminUsers() {
   const [roleFilter, setRoleFilter] = useState('');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null); // null | 'new' | user
-  const [deleting, setDeleting] = useState(null);
 
   const list = users.data?.users || [];
   const binaanCount = useMemo(() => {
@@ -41,16 +40,6 @@ export default function AdminUsers() {
     } catch (err) { toast(err.message, 'error'); }
   };
 
-  const confirmDelete = async () => {
-    if (!deleting) return;
-    try {
-      await api.del(`/users/${deleting.nim_nip}`);
-      toast(`Akun ${deleting.nama} dihapus.`);
-      setDeleting(null);
-      reloadAll();
-    } catch (err) { toast(err.message, 'error'); }
-  };
-
   return (
     <>
       <PageHeader title="Manajemen Pengguna" subtitle="Kelola akun penghuni, fasilitator, admin, serta penempatan gedung, kamar, dan fasil.">
@@ -65,7 +54,7 @@ export default function AdminUsers() {
       {tab === 'pengguna' ? (
         <div className="card">
           <div className="filter-bar inline">
-            <input className="form-input" placeholder="Cari nama, NIM/NIP, atau email" value={search} onChange={e => setSearch(e.target.value)} />
+            <input className="form-input" placeholder="Cari nama, NIM, atau email" value={search} onChange={e => setSearch(e.target.value)} />
             <select className="form-select" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}>
               <option value="">Semua role</option>
               {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -76,7 +65,7 @@ export default function AdminUsers() {
             !filtered.length ? <Empty>Tidak ada pengguna.</Empty> : (
               <div className="table-wrap">
                 <table className="table">
-                  <thead><tr><th>Nama</th><th>NIM/NIP</th><th>Role</th><th>Gedung / Kamar</th><th>Fasil</th><th>Waktu Dibuat</th><th>Status</th><th className="num">Aksi</th></tr></thead>
+                  <thead><tr><th>Nama</th><th>NIM</th><th>Role</th><th>Gedung / Kamar</th><th>Fasil</th><th>Waktu Dibuat</th><th>Status</th><th className="num">Aksi</th></tr></thead>
                   <tbody>
                     {filtered.map(u => (
                       <tr key={u.nim_nip} className={u.aktif ? '' : 'muted-row'}>
@@ -94,7 +83,6 @@ export default function AdminUsers() {
                         <td className="num actions">
                           <button className="btn btn-outline btn-sm" onClick={() => setEditing(u)}>Edit</button>
                           <button className="btn btn-outline btn-sm" onClick={() => toggleActive(u)}>{u.aktif ? 'Nonaktifkan' : 'Aktifkan'}</button>
-                          <button className="btn btn-danger btn-sm" onClick={() => setDeleting(u)}>Hapus</button>
                         </td>
                       </tr>
                     ))}
@@ -111,15 +99,6 @@ export default function AdminUsers() {
         <UserForm user={editing === 'new' ? null : editing} gedungs={gedung.data?.gedungs || []}
           fasils={list.filter(u => u.role === 'fasil' && u.aktif)}
           onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reloadAll(); }} />
-      )}
-      {deleting && (
-        <Modal title="Hapus Akun Pengguna?" onClose={() => setDeleting(null)}>
-          <p>Akun <strong>{deleting.nama}</strong> ({deleting.nim_nip}) akan dihapus permanen beserta seluruh riwayat presensi dan izinnya.</p>
-          <div className="btn-row">
-            <button type="button" className="btn btn-outline" onClick={() => setDeleting(null)}>Batal</button>
-            <button type="button" className="btn btn-danger grow" onClick={confirmDelete}>Ya, Hapus Permanen</button>
-          </div>
-        </Modal>
       )}
     </>
   );
@@ -165,7 +144,7 @@ function UserForm({ user, gedungs, fasils, onClose, onSaved }) {
           <select className="form-select" value={form.role} onChange={e => set('role', e.target.value)}>
             {Object.entries(ROLE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select></label>
-        <label className="form-group"><span className="form-label">{form.role === 'penghuni' ? 'NIM *' : 'NIP / ID *'}</span>
+        <label className="form-group"><span className="form-label">NIM *</span>
           <input className="form-input" value={form.nim_nip} required disabled={isEdit} onChange={e => set('nim_nip', e.target.value)} /></label>
         <label className="form-group"><span className="form-label">Nama lengkap *</span>
           <input className="form-input" value={form.nama} required onChange={e => set('nama', e.target.value)} /></label>
@@ -279,7 +258,6 @@ function GedungKamar({ gedungs, loading, reload }) {
       <div className="card">
         <h3>Daftar Gedung & Kamar</h3>
         {gedungs.map(g => {
-          const totalTerisi = g.kamar.reduce((sum, k) => sum + k.terisi, 0);
           return (
             <details key={g.id} className="gedung-item">
               <summary style={{ justifyContent: 'space-between' }}>
@@ -291,11 +269,6 @@ function GedungKamar({ gedungs, loading, reload }) {
                       run(() => api.put(`/gedung/${g.id}`, { nama: next }), 'Nama gedung diperbarui.');
                     }
                   }}>Edit</button>
-                  <button type="button" className="btn btn-danger btn-sm" disabled={totalTerisi > 0}
-                    title={totalTerisi > 0 ? 'Masih ada penghuni aktif' : ''}
-                    onClick={() => window.confirm(`Hapus gedung ${g.nama} beserta ${g.kamar.length} kamarnya?`) && run(() => api.del(`/gedung/${g.id}`), 'Gedung dihapus.')}>
-                    Hapus
-                  </button>
                 </span>
               </summary>
               {!g.kamar.length ? <div className="muted small">Belum ada kamar.</div> : (

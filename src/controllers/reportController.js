@@ -6,7 +6,6 @@ const {
 } = require('../utils/attendance');
 
 const HADIR_SQL = "p.status IN ('hadir','terlambat')";
-const NON_DEMO_SQL = "(p.keterangan IS NULL OR p.keterangan NOT LIKE '%DEMO%')";
 const query = (sql, ...params) => prisma.$queryRawUnsafe(sql, ...params);
 
 function monthRange(dateKey) {
@@ -71,7 +70,7 @@ async function todayCards(today, fasilNim) {
 	);
 	const rows = await query(
 		`SELECT p.sesi, p.status, COUNT(*) AS c FROM presensi p JOIN \`user\` u ON u.nim = p.nim
-		 WHERE p.tanggal = ? AND u.role = 'penghuni' AND u.aktif = 1 AND ${NON_DEMO_SQL} ${scope} GROUP BY p.sesi, p.status`,
+		 WHERE p.tanggal = ? AND u.role = 'penghuni' AND u.aktif = 1 ${scope} GROUP BY p.sesi, p.status`,
 		today, ...params
 	);
 	const result = { subuh: zeroCounts(), malam: zeroCounts() };
@@ -88,6 +87,80 @@ async function todayCards(today, fasilNim) {
 	return result;
 }
 
+const ALPA_BERUNTUN_MIN = 3; // sesi alpa berturut-turut yang dianggap mendesak
+const KEHADIRAN_RENDAH_PERSEN = 50; // kehadiran 7 hari penghuni di bawah ini perlu perhatian (dashboard fasil)
+
+/**
+ * Kepatuhan binaan per fasilitator (hari ini & 7 hari terakhir) dan daftar penghuni
+ * dengan alpa berturut-turut. Riwayat 60 hari terakhir dipakai untuk menghitung beruntun.
+ */
+async function fasilCompliance(today, from7) {
+	const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+	const fasils = await query(
+		`SELECT f.nim, f.nama, g.nama AS gedung
+		 FROM \`user\` f LEFT JOIN gedung g ON g.id = f.gedung_id
+		 WHERE f.role = 'fasil' AND f.aktif = 1 ORDER BY f.nama`
+	);
+	const residents = await query(
+		`SELECT u.nim, u.nama, u.fasil_id, g.nama AS gedung, k.no_kamar
+		 FROM \`user\` u LEFT JOIN kamar k ON k.id = u.kamar_id LEFT JOIN gedung g ON g.id = k.gedung_id
+		 WHERE u.role = 'penghuni' AND u.aktif = 1`
+	);
+	const history = await query(
+		`SELECT p.nim, DATE_FORMAT(p.tanggal, '%Y-%m-%d') AS tanggal, p.sesi, p.status
+		 FROM presensi p JOIN \`user\` u ON u.nim = p.nim
+		 WHERE u.role = 'penghuni' AND u.aktif = 1 AND p.tanggal BETWEEN ? AND ?
+		 ORDER BY p.tanggal, FIELD(p.sesi, 'subuh', 'malam'), p.id`, addDays(today, -60), today
+	);
+	const rowsByNim = new Map();
+	for (const row of history) {
+		if (!rowsByNim.has(row.nim)) rowsByNim.set(row.nim, []);
+		rowsByNim.get(row.nim).push(row);
+	}
+
+	const fasilByNim = new Map(fasils.map(f => [f.nim, f]));
+	const stats = new Map(fasils.map(f => [f.nim, {
+		nim: f.nim, nama: f.nama, gedung: f.gedung, binaan: 0,
+		subuh: { hadir: 0, dibuka: nowMinutes >= SESI.subuh.start },
+		malam: { hadir: 0, dibuka: nowMinutes >= SESI.malam.start },
+		hadir7: 0, tercatat7: 0, beruntunOrang: 0, beruntunMaks: 0
+	}]));
+	const alpaBeruntun = [];
+
+	for (const r of residents) {
+		const rows = rowsByNim.get(r.nim) || [];
+		let streak = 0;
+		let sejak = null;
+		for (let i = rows.length - 1; i >= 0 && rows[i].status === 'alpa'; i--) { streak++; sejak = rows[i].tanggal; }
+		const fasil = fasilByNim.get(r.fasil_id);
+		if (streak >= ALPA_BERUNTUN_MIN) {
+			alpaBeruntun.push({
+				nim: r.nim, nama: r.nama, sesi: streak, sejak, gedung: r.gedung, no_kamar: r.no_kamar,
+				fasil: fasil ? fasil.nama : null
+			});
+		}
+		const s = stats.get(r.fasil_id);
+		if (!s) continue;
+		s.binaan++;
+		for (const row of rows) {
+			const hadir = row.status === 'hadir' || row.status === 'terlambat';
+			if (row.tanggal === today && hadir) s[row.sesi].hadir++;
+			if (row.tanggal >= from7) { s.tercatat7++; if (hadir) s.hadir7++; }
+		}
+		if (streak >= ALPA_BERUNTUN_MIN) { s.beruntunOrang++; s.beruntunMaks = Math.max(s.beruntunMaks, streak); }
+	}
+	alpaBeruntun.sort((a, b) => b.sesi - a.sesi);
+
+	const daftar = [...stats.values()].map(s => ({ ...s, persen7: percent(s.hadir7, s.tercatat7) }));
+	const byLoad = [...daftar].sort((a, b) => b.binaan - a.binaan);
+	const beban = byLoad.length >= 2 ? {
+		terbanyak: { nama: byLoad[0].nama, binaan: byLoad[0].binaan },
+		tersedikit: { nama: byLoad.at(-1).nama, binaan: byLoad.at(-1).binaan },
+		selisih: byLoad[0].binaan - byLoad.at(-1).binaan
+	} : null;
+	return { kepatuhanFasil: { from: from7, to: today, daftar, beban }, alpaBeruntun };
+}
+
 async function adminDashboard(ctx) {
 	await ensureAlpa();
 	const today = todayKey();
@@ -100,31 +173,28 @@ async function adminDashboard(ctx) {
 			(SELECT COUNT(DISTINCT kamar_id) FROM \`user\` WHERE role = 'penghuni' AND aktif = 1 AND kamar_id IS NOT NULL) AS kamar_terisi`
 	);
 
+	const sesiCols = Object.keys(SESI).map(k => `
+			COALESCE(SUM(p.sesi = '${k}' AND ${HADIR_SQL}), 0) AS ${k}_hadir,
+			COALESCE(SUM(p.sesi = '${k}' AND p.status = 'izin'), 0) AS ${k}_izin,
+			COALESCE(SUM(p.sesi = '${k}' AND p.status = 'alpa'), 0) AS ${k}_alpa`).join(',');
 	const perGedung = (await query(
-		`SELECT g.id, g.nama, COUNT(DISTINCT u.nim) AS penghuni,
-			COALESCE(SUM(${HADIR_SQL}), 0) AS hadir, COALESCE(SUM(p.status = 'alpa'), 0) AS alpa,
-			COALESCE(SUM(p.status = 'izin'), 0) AS izin
+		`SELECT g.id, g.nama, COUNT(DISTINCT u.nim) AS penghuni, ${sesiCols}
 		 FROM gedung g
 		 LEFT JOIN kamar k ON k.gedung_id = g.id
 		 LEFT JOIN \`user\` u ON u.kamar_id = k.id AND u.role = 'penghuni' AND u.aktif = 1
-		 LEFT JOIN presensi p ON p.nim = u.nim AND p.tanggal = ? AND ${NON_DEMO_SQL}
-		 GROUP BY g.id, g.nama ORDER BY g.nama`, today
-	)).map(r => ({ id: r.id, nama: r.nama, penghuni: num(r.penghuni), hadir: num(r.hadir), izin: num(r.izin), alpa: num(r.alpa) }));
-
-	const residentRow = r => ({ nim: r.nim, nama: r.nama });
-	const tanpaKamar = (await query(
-		"SELECT nim, nama FROM `user` WHERE role = 'penghuni' AND aktif = 1 AND kamar_id IS NULL ORDER BY nama"
-	)).map(residentRow);
-	const tanpaFasil = (await query(
-		"SELECT nim, nama FROM `user` WHERE role = 'penghuni' AND aktif = 1 AND fasil_id IS NULL ORDER BY nama"
-	)).map(residentRow);
-
-	const kamarRows = (await query(
-		`SELECT k.id, k.no_kamar, k.kapasitas, g.nama AS gedung, COUNT(u.nim) AS terisi
-		 FROM kamar k JOIN gedung g ON g.id = k.gedung_id
-		 LEFT JOIN \`user\` u ON u.kamar_id = k.id AND u.role = 'penghuni' AND u.aktif = 1
-		 GROUP BY k.id, k.no_kamar, k.kapasitas, g.nama ORDER BY g.nama, k.no_kamar`
-	)).map(r => ({ id: r.id, no_kamar: r.no_kamar, gedung: r.gedung, kapasitas: num(r.kapasitas), terisi: num(r.terisi) }));
+		 LEFT JOIN presensi p ON p.nim = u.nim AND p.tanggal = ?
+		 GROUP BY g.id, g.nama ORDER BY penghuni DESC, g.nama`, today
+	)).map(r => {
+		const penghuni = num(r.penghuni);
+		const row = { id: r.id, nama: r.nama, penghuni };
+		for (const k of Object.keys(SESI)) {
+			const c = { hadir: num(r[`${k}_hadir`]), izin: num(r[`${k}_izin`]), alpa: num(r[`${k}_alpa`]) };
+			row[k] = { ...c, belum: Math.max(0, penghuni - c.hadir - c.izin - c.alpa) };
+		}
+		return row;
+	});
+	const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+	const sesiDibuka = Object.fromEntries(Object.entries(SESI).map(([k, s]) => [k, nowMin >= s.start]));
 
 	const izinTertunda = (await query(
 		`SELECT i.id, i.nim, u.nama, DATE_FORMAT(i.tanggal, '%Y-%m-%d') AS tanggal,
@@ -134,19 +204,18 @@ async function adminDashboard(ctx) {
 		 ORDER BY i.created_at`
 	)).map(r => ({ ...r, hari: num(r.hari) }));
 
-	const fasilBeban = (await query(
-		`SELECT f.nim, f.nama, COUNT(b.nim) AS binaan
-		 FROM \`user\` f LEFT JOIN \`user\` b ON b.fasil_id = f.nim AND b.role = 'penghuni' AND b.aktif = 1
-		 WHERE f.role = 'fasil' AND f.aktif = 1 GROUP BY f.nim, f.nama ORDER BY binaan DESC, f.nama`
-	)).map(r => ({ nim: r.nim, nama: r.nama, binaan: num(r.binaan) }));
-	const counts = fasilBeban.map(f => f.binaan);
-	const selisih = counts.length ? Math.max(...counts) - Math.min(...counts) : 0;
-
 	const from = addDays(today, -6);
+	const { kepatuhanFasil, alpaBeruntun } = await fasilCompliance(today, from);
+	const nowMinutes = new Date().getHours() * 60 + new Date().getMinutes();
+	const cards = await todayCards(today);
+	const alpaHariIni = Object.entries(SESI)
+		.filter(([key, s]) => nowMinutes > s.end && cards[key].alpa > 0)
+		.map(([key, s]) => ({ sesi: key, label: s.label, jumlah: cards[key].alpa, ditutup: s.endTime.slice(0, 5) }));
+
 	const trendRows = await query(
 		`SELECT DATE_FORMAT(p.tanggal, '%Y-%m-%d') AS tanggal, SUM(${HADIR_SQL}) AS hadir, COUNT(*) AS total
 		 FROM presensi p JOIN \`user\` u ON u.nim = p.nim
-		 WHERE p.tanggal BETWEEN ? AND ? AND u.role = 'penghuni' AND ${NON_DEMO_SQL} GROUP BY p.tanggal`, from, today
+		 WHERE p.tanggal BETWEEN ? AND ? AND u.role = 'penghuni' GROUP BY p.tanggal`, from, today
 	);
 	const trendMap = new Map(trendRows.map(r => [r.tanggal, r]));
 	const tren = Array.from({ length: 7 }, (_, i) => {
@@ -161,16 +230,15 @@ async function adminDashboard(ctx) {
 			penghuni: num(master.penghuni), fasil: num(master.fasil), gedung: num(master.gedung),
 			kamar: num(master.kamar), kamarTerisi: num(master.kamar_terisi)
 		},
-		sesiHariIni: await todayCards(today),
+		sesiHariIni: cards,
 		sesiSekarang: sessionStatus(),
 		perGedung,
+		sesiDibuka,
+		kepatuhanFasil,
 		tindakLanjut: {
-			tanpaKamar,
-			tanpaFasil,
-			kamarKosong: kamarRows.filter(k => k.terisi === 0),
-			kamarPenuh: kamarRows.filter(k => k.terisi >= k.kapasitas),
+			alpaBeruntun,
 			izinTertunda,
-			fasilTimpang: { daftar: fasilBeban, selisih }
+			alpaHariIni
 		},
 		tren
 	};
@@ -190,7 +258,7 @@ async function fasilDashboard(ctx) {
 	const belumAbsen = (await query(
 		`SELECT u.nim, u.nama FROM \`user\` u
 		 WHERE u.role = 'penghuni' AND u.aktif = 1 AND u.fasil_id = ?
-		   AND NOT EXISTS (SELECT 1 FROM presensi p WHERE p.nim = u.nim AND p.tanggal = ? AND p.sesi = ? AND (p.keterangan IS NULL OR p.keterangan NOT LIKE '%DEMO%'))
+		   AND NOT EXISTS (SELECT 1 FROM presensi p WHERE p.nim = u.nim AND p.tanggal = ? AND p.sesi = ?)
 		 ORDER BY u.nama`, me, today, focus
 	));
 
@@ -210,7 +278,7 @@ async function fasilDashboard(ctx) {
 	const history = await query(
 		`SELECT p.nim, u.nama, DATE_FORMAT(p.tanggal, '%Y-%m-%d') AS tanggal, p.sesi, p.status
 		 FROM presensi p JOIN \`user\` u ON u.nim = p.nim
-		 WHERE u.fasil_id = ? AND u.role = 'penghuni' AND u.aktif = 1 AND p.tanggal >= ? AND ${NON_DEMO_SQL}
+		 WHERE u.fasil_id = ? AND u.role = 'penghuni' AND u.aktif = 1 AND p.tanggal >= ?
 		 ORDER BY p.tanggal, FIELD(p.sesi, 'subuh', 'malam')`, me, since
 	);
 	const now = new Date();
@@ -229,12 +297,26 @@ async function fasilDashboard(ctx) {
 	}
 	perhatian.sort((a, b) => b.alpaMinggu - a.alpaMinggu || b.berturut - a.berturut);
 
+	// Binaan dengan kehadiran 7 hari terakhir di bawah batas.
+	const from7 = addDays(today, -6);
+	const kehadiranRendah = [];
+	for (const entry of byNim.values()) {
+		const rows7 = entry.rows.filter(r => r.tanggal >= from7);
+		if (!rows7.length) continue;
+		const hadir = rows7.filter(r => r.status === 'hadir' || r.status === 'terlambat').length;
+		const persen = percent(hadir, rows7.length);
+		if (persen < KEHADIRAN_RENDAH_PERSEN) {
+			kehadiranRendah.push({ nim: entry.nim, nama: entry.nama, hadir, total: rows7.length, persen });
+		}
+	}
+	kehadiranRendah.sort((a, b) => a.persen - b.persen || a.nama.localeCompare(b.nama));
+
 	const month = monthRange(today);
 	const [monthRow] = await query(
 		`SELECT COALESCE(SUM(${HADIR_SQL}), 0) AS hadir,
 			COALESCE(SUM(p.status = 'izin'), 0) AS izin, COALESCE(SUM(p.status = 'alpa'), 0) AS alpa
 		 FROM presensi p JOIN \`user\` u ON u.nim = p.nim
-		 WHERE u.fasil_id = ? AND u.role = 'penghuni' AND p.tanggal BETWEEN ? AND ? AND ${NON_DEMO_SQL}`,
+		 WHERE u.fasil_id = ? AND u.role = 'penghuni' AND p.tanggal BETWEEN ? AND ?`,
 		me, month.from, today
 	);
 	const bulan = { hadir: num(monthRow.hadir), izin: num(monthRow.izin), alpa: num(monthRow.alpa) };
@@ -249,6 +331,7 @@ async function fasilDashboard(ctx) {
 		belumAbsen,
 		izinPending: { total: pendingTotal, daftar: izinPending },
 		perhatian,
+		kehadiranRendah: { batas: KEHADIRAN_RENDAH_PERSEN, dari: from7, sampai: today, daftar: kehadiranRendah },
 		bulanIni: { ...bulan, total: bulanTotal, persen: attendancePercent(bulan.hadir, bulan.izin, bulan.alpa) }
 	};
 }
@@ -267,7 +350,7 @@ async function rekap(ctx) {
 	const mode = user.role === 'fasil' ? 'penghuni' : (['gedung', 'penghuni', 'fasil'].includes(q.mode) ? q.mode : 'gedung');
 
 	const joinParams = [from, to];
-	let join = `p.nim = u.nim AND p.tanggal BETWEEN ? AND ? AND ${NON_DEMO_SQL}`;
+	let join = `p.nim = u.nim AND p.tanggal BETWEEN ? AND ?`;
 	if (sesi) { join += ' AND p.sesi = ?'; joinParams.push(sesi); }
 
 	let where = "u.role = 'penghuni'";
@@ -432,7 +515,7 @@ async function kalenderBinaan(ctx) {
 	const range = monthRange(`${bulan}-01`);
 	const rows = await query(
 		`SELECT p.id, DATE_FORMAT(p.tanggal, '%Y-%m-%d') AS tanggal, p.sesi, p.status, p.keterangan
-		 FROM presensi p WHERE p.nim = ? AND p.tanggal BETWEEN ? AND ? AND ${NON_DEMO_SQL} ORDER BY p.tanggal`,
+		 FROM presensi p WHERE p.nim = ? AND p.tanggal BETWEEN ? AND ? ORDER BY p.tanggal`,
 		nim, range.from, range.to
 	);
 	const hari = {};

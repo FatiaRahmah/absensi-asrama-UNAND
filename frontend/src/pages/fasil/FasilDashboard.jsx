@@ -2,7 +2,38 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
 import { AuthFileLink, Empty, ErrorBox, Loading, PageHeader, ProgressBar, StatCard, useFetch, useToast } from '../../components/ui.jsx';
-import { SESI_LABEL, fmtDate, fmtMinutes } from '../../utils.js';
+import { SESI_LABEL, fmtDate, fmtMinutes, fmtShort } from '../../utils.js';
+
+function KehadiranRendah({ data }) {
+  const { batas, dari, sampai, daftar } = data;
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h3>Perlu Ditindaklanjuti</h3>
+        <span className={`count-badge ${daftar.length ? 'warn' : ''}`}>{daftar.length ? 1 : 0}</span>
+      </div>
+      {!daftar.length ? <Empty>👍 Semua binaan hadir minimal {batas}% dalam 7 hari terakhir.</Empty> : (
+        <ul className="alert-list">
+          <li className="alert-item perhatian">
+            <div className="alert-level">Perhatian</div>
+            <div className="alert-title">Kehadiran 7 hari di bawah {batas}%</div>
+            <div className="alert-detail">
+              {daftar.length === 1 ? '1 binaan' : `${daftar.length} binaan`}:{' '}
+              {daftar.map((p, i) => (
+                <span key={p.nim}>
+                  {i > 0 && ', '}
+                  <Link className="link" to={`/fasil/rekap/${p.nim}`} title={`${p.nim} · hadir ${p.hadir} dari ${p.total} sesi`}>{p.nama}</Link>
+                  {' '}{Math.round(p.persen)}%
+                </span>
+              ))}
+              . <span className="muted">({fmtShort(dari)} – {fmtShort(sampai)})</span>
+            </div>
+          </li>
+        </ul>
+      )}
+    </section>
+  );
+}
 
 export default function FasilDashboard() {
   const toast = useToast();
@@ -91,7 +122,7 @@ export default function FasilDashboard() {
         <StatCard label="Belum Absen" value={card.belum} tone="gray" />
       </div>
 
-      <div className="grid-2">
+      <div className="grid-2 dash-row">
         <section className="card">
           <h3>Perlu Perhatian</h3>
           <p className="muted small">Binaan dengan alpa ≥ 3 kali minggu ini atau 2 sesi berturut-turut.</p>
@@ -131,6 +162,8 @@ export default function FasilDashboard() {
           )}
         </section>
       </div>
+
+      <KehadiranRendah data={data.kehadiranRendah} />
     </>
   );
 }

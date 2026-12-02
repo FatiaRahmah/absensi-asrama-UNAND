@@ -107,11 +107,16 @@ export default function Presensi() {
 
   const session = currentSession(demoMode && simulatedAt ? new Date(`${simulatedAt}:00+07:00`) : now);
   const activeSession = demoMode ? simulatedSession : session.key;
-  const today = demoMode && simulatedAt ? simulatedAt.slice(0, 10) : todayKey();
-  const todayRecords = (history.data?.records || []).filter(r =>
-    r.tanggal === today && !String(r.keterangan || '').includes('DEMO')
+  // Presensi (termasuk demo) selalu disimpan dengan tanggal asli server.
+  const today = todayKey();
+  const todayRecords = (history.data?.records || []).filter(r => r.tanggal === today);
+  // Di mode demo, presensi demo sebelumnya & alpa otomatis boleh diganti (demo bisa diulang).
+  const isReplaceableByDemo = r =>
+    (r.status === 'alpa' && String(r.keterangan || '').startsWith('Otomatis')) ||
+    (r.status !== 'izin' && String(r.keterangan || '').includes('DEMO'));
+  const doneToday = activeSession && todayRecords.find(r =>
+    r.jenis_presensi === activeSession && !(demoMode && isReplaceableByDemo(r))
   );
-  const doneToday = !demoMode && activeSession && todayRecords.find(r => r.jenis_presensi === activeSession);
 
   const toggleDemoMode = async () => {
     const enabled = !demoMode;
@@ -182,7 +187,6 @@ export default function Presensi() {
     since.setDate(since.getDate() - 6);
     since.setHours(0, 0, 0, 0);
     const rows = (history.data?.records || []).filter(r =>
-      !String(r.keterangan || '').includes('DEMO') &&
       r.tanggal >= dateKey(since) &&
       r.waktu_presensi &&
       new Date(r.waktu_presensi).getTime() >= createdAt.getTime() &&

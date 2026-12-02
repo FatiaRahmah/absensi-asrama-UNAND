@@ -117,12 +117,20 @@ async function create(ctx) {
 
 	today ||= now.toLocaleDateString('sv-SE');
 	clock ||= now.toTimeString().slice(0, 8);
-	const existing = waktu_simulasi ? [] : await prisma.$queryRaw`
-		SELECT id, status FROM presensi
+	// Presensi demo dihitung seperti presensi biasa: satu catatan per sesi. Mode demo boleh
+	// diulang berkali-kali; tiap ulangan MENGGANTI catatan demo sebelumnya (atau alpa otomatis)
+	// pada sesi itu, sehingga rekap tetap satu catatan per sesi. Presensi asli & izin tidak ditimpa.
+	let existing = await prisma.$queryRaw`
+		SELECT id, status, keterangan, foto_wajah FROM presensi
 		WHERE nim = ${ctx.state.user.nim} AND tanggal = ${today} AND sesi = ${jenis_presensi}
-		  AND (keterangan IS NULL OR keterangan NOT LIKE '%DEMO%')
-		LIMIT 1
+		ORDER BY id LIMIT 1
 	`;
+	const replaceable = row => row && (
+		(row.status === 'alpa' && String(row.keterangan || '').startsWith('Otomatis')) ||
+		(row.status !== 'izin' && String(row.keterangan || '').includes('DEMO'))
+	);
+	const replaced = waktu_simulasi && replaceable(existing[0]) ? existing[0] : null;
+	if (replaced) existing = [];
 	if (existing.length) {
 		ctx.throw(409, existing[0].status === 'izin'
 			? 'Anda memiliki izin yang disetujui untuk sesi ini'
@@ -137,11 +145,15 @@ async function create(ctx) {
 	const keterangan = `${waktu_simulasi ? '[DEMO] ' : ''}Sesi: ${jenis_presensi} • ${geoResult.gedungNama}${waktu_simulasi ? ' • DEMO' : ''}`;
 
 	try {
+		if (replaced) await prisma.$executeRaw`DELETE FROM presensi WHERE id = ${replaced.id}`;
 		await prisma.$executeRaw`
 			INSERT INTO presensi (nim, tanggal, jam, waktu, lat, \`long\`, foto_wajah, status, sesi, keterangan)
 			VALUES (${ctx.state.user.nim}, ${today}, ${clock}, ${waktu_simulasi ? `${today} ${clock}` : now}, ${Number(lat)}, ${Number(long)},
 				${`/uploads/foto_wajah/${filename}`}, 'hadir', ${jenis_presensi}, ${keterangan})
 		`;
+		if (replaced?.foto_wajah?.startsWith('/uploads/foto_wajah/')) {
+			await fs.unlink(path.join(uploadDir, path.basename(replaced.foto_wajah))).catch(() => {});
+		}
 		ctx.status = 201;
 		ctx.body = { record: { id: null, nim: ctx.state.user.nim, tanggal: today, jam: clock, status: 'hadir' } };
 	} catch (error) {
