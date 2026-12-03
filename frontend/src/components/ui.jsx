@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../api.js';
 import { STATUS_LABEL } from '../utils.js';
@@ -24,6 +24,7 @@ export function ToastProvider({ children }) {
 }
 
 export function Modal({ title, onClose, children, wide }) {
+  const titleId = useId();
   useEffect(() => {
     const onKey = e => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -31,15 +32,68 @@ export function Modal({ title, onClose, children, wide }) {
   }, [onClose]);
   return createPortal(
     <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+      <div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <div className="modal-head">
-          <h3>{title}</h3>
+          <div className="modal-heading">
+            <span className="modal-brand-mark" aria-hidden="true">A</span>
+            <div><span className="modal-eyebrow">PORTAL ASRAMA</span><h3 id={titleId}>{title}</h3></div>
+          </div>
           <button className="icon-btn" onClick={onClose} aria-label="Tutup">✕</button>
         </div>
         <div className="modal-body">{children}</div>
       </div>
     </div>,
     document.body
+  );
+}
+
+export function ExportPreviewModal({ title, description, fileName, columns, rows, totalRows, onClose, onDownload }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const previewRows = rows.slice(0, 8);
+
+  const download = async () => {
+    setBusy(true);
+    try {
+      await onDownload();
+      onClose();
+    } catch (err) {
+      setBusy(false);
+      toast(err.message || 'Gagal mengunduh berkas Excel.', 'error');
+    }
+  };
+
+  return (
+    <Modal title={title} onClose={onClose} wide>
+      <div className="export-preview">
+        <div className="export-preview-summary">
+          <div><span className="muted small">Nama berkas</span><strong>{fileName}</strong></div>
+          <span className="export-preview-count">{totalRows} baris</span>
+        </div>
+        <p className="muted small export-preview-description">{description}</p>
+        {!previewRows.length ? <Empty>Tidak ada data untuk ditampilkan.</Empty> : (
+          <div className="table-wrap export-preview-table-wrap">
+            <table className="table export-preview-table">
+              <thead><tr>{columns.map(column => <th key={column}>{column}</th>)}</tr></thead>
+              <tbody>
+                {previewRows.map((row, index) => (
+                  <tr key={index}>{row.map((cell, cellIndex) => <td key={cellIndex}>{cell ?? '-'}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {totalRows > previewRows.length && (
+          <p className="export-preview-footnote">Menampilkan {previewRows.length} dari {totalRows} baris. File unduhan mengikuti filter yang sedang digunakan.</p>
+        )}
+        <div className="btn-row export-preview-actions">
+          <button type="button" className="btn btn-outline" onClick={onClose} disabled={busy}>Kembali</button>
+          <button type="button" className="btn btn-primary" onClick={download} disabled={busy || !totalRows}>
+            {busy ? 'Menyiapkan file...' : 'Unduh Excel'}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

@@ -1,31 +1,25 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Empty, ErrorBox, Loading, PageHeader, useFetch, useToast } from '../../components/ui.jsx';
+import { Empty, ErrorBox, ExportPreviewModal, Loading, PageHeader, useFetch } from '../../components/ui.jsx';
 import { fmtDate, monthEnd, monthStart } from '../../utils.js';
 
 export default function FasilRekap() {
   const navigate = useNavigate();
-  const toast = useToast();
+  const [showExportPreview, setShowExportPreview] = useState(false);
   const [filter, setFilter] = useState({ from: monthStart(), to: monthEnd(), sesi: '' });
   const { data, loading, error, reload } = useFetch(() => api.get('/rekap', filter), [filter.from, filter.to, filter.sesi]);
   const [search, setSearch] = useState('');
   const rows = (data?.rows || []).filter(r => `${r.nama} ${r.key}`.toLowerCase().includes(search.trim().toLowerCase()));
 
-  const exportExcel = async () => {
-    try {
-      await api.download('/rekap/export', { ...filter, q: search }, `rekap-binaan_${filter.from}_${filter.to}.xlsx`);
-    } catch (err) {
-      toast(err.message || 'Gagal membuat berkas Excel.', 'error');
-    }
-  };
+  const fileName = `rekap-binaan_${filter.from}_${filter.to}.xlsx`;
 
   const open = nim => navigate(`/fasil/rekap/${nim}?bulan=${filter.from.slice(0, 7)}`);
 
   return (
     <>
       <PageHeader title="Rekap Binaan" subtitle="Rekap kehadiran penghuni binaan Anda. Klik baris untuk melihat kalender penghuni.">
-        <button className="btn btn-outline" disabled={!rows.length} onClick={exportExcel}>📥 Ekspor Excel</button>
+        <button className="btn btn-outline" disabled={!rows.length} onClick={() => setShowExportPreview(true)}>📥 Ekspor Excel</button>
       </PageHeader>
 
       <div className="card filter-bar">
@@ -65,6 +59,18 @@ export default function FasilRekap() {
             </div>
           )}
       </div>
+      {showExportPreview && (
+        <ExportPreviewModal
+          title="Pratinjau rekap binaan"
+          description={`Periode ${fmtDate(filter.from)} – ${fmtDate(filter.to)}${filter.sesi ? ` • Sesi ${filter.sesi}` : ' • Semua sesi'}.`}
+          fileName={fileName}
+          columns={['Nama', 'NIM', 'Jumlah Hadir (termasuk terlambat)', 'Izin', 'Alpa', 'Persentase Hadir (%)']}
+          rows={rows.map(r => [r.nama, r.key, r.hadir, r.izin, r.alpa, `${r.persen}%`])}
+          totalRows={rows.length}
+          onClose={() => setShowExportPreview(false)}
+          onDownload={() => api.download('/rekap/export', { ...filter, q: search }, fileName)}
+        />
+      )}
     </>
   );
 }

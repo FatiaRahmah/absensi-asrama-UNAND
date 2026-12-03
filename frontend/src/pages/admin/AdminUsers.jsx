@@ -198,6 +198,9 @@ function GedungKamar({ gedungs, loading, reload }) {
   const toast = useToast();
   const [namaGedung, setNamaGedung] = useState('');
   const [kamar, setKamar] = useState({ gedung_id: '', no_kamar: '', lantai: 1, kapasitas: 2 });
+  const [editingGedung, setEditingGedung] = useState(null);
+  const [editedGedungName, setEditedGedungName] = useState('');
+  const [editGedungBusy, setEditGedungBusy] = useState(false);
   const [editingKamar, setEditingKamar] = useState(null);
 
   const run = async (fn, ok) => {
@@ -230,8 +233,28 @@ function GedungKamar({ gedungs, loading, reload }) {
     }
   };
 
+  const submitGedungEdit = async e => {
+    e.preventDefault();
+    const nama = editedGedungName.trim().replace(/\s+/g, ' ');
+    if (!nama) return toast('Nama gedung wajib diisi.', 'warning');
+    if (gedungs.some(g => g.id !== editingGedung.id && g.nama.trim().toLowerCase() === nama.toLowerCase())) {
+      return toast(`Gedung "${nama}" sudah terdaftar.`, 'error');
+    }
+    setEditGedungBusy(true);
+    try {
+      await api.put(`/gedung/${editingGedung.id}`, { nama });
+      toast('Nama gedung diperbarui.');
+      setEditingGedung(null);
+      reload();
+    } catch (err) {
+      toast(err.message, 'error');
+      setEditGedungBusy(false);
+    }
+  };
+
   if (loading) return <Loading />;
   return (
+    <>
     <div className="grid-2">
       <div className="card">
         <h3>Tambah Gedung</h3>
@@ -264,10 +287,8 @@ function GedungKamar({ gedungs, loading, reload }) {
                 <span><strong>{g.nama}</strong> <span className="muted small">{g.kamar.length} kamar</span></span>
                 <span className="actions" onClick={e => e.preventDefault()}>
                   <button type="button" className="btn btn-outline btn-sm" onClick={() => {
-                    const next = window.prompt('Nama gedung baru:', g.nama);
-                    if (next && next.trim() && next.trim() !== g.nama) {
-                      run(() => api.put(`/gedung/${g.id}`, { nama: next }), 'Nama gedung diperbarui.');
-                    }
+                    setEditingGedung(g);
+                    setEditedGedungName(g.nama);
                   }}>Edit</button>
                 </span>
               </summary>
@@ -290,6 +311,7 @@ function GedungKamar({ gedungs, loading, reload }) {
           );
         })}
       </div>
+    </div>
       {editingKamar && (
         <KamarEditModal
           kamar={editingKamar}
@@ -298,7 +320,30 @@ function GedungKamar({ gedungs, loading, reload }) {
           onSaved={() => { setEditingKamar(null); reload(); }}
         />
       )}
-    </div>
+      {editingGedung && (
+        <Modal title={`Edit ${editingGedung.nama}`} onClose={() => setEditingGedung(null)}>
+          <form onSubmit={submitGedungEdit}>
+            <label className="form-group">
+              <span className="form-label">Nama gedung</span>
+              <input
+                className="form-input"
+                autoFocus
+                required
+                maxLength={100}
+                value={editedGedungName}
+                onChange={e => setEditedGedungName(e.target.value)}
+              />
+            </label>
+            <div className="btn-row">
+              <button type="button" className="btn btn-outline" onClick={() => setEditingGedung(null)}>Batal</button>
+              <button className="btn btn-primary grow" disabled={editGedungBusy}>
+                {editGedungBusy ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </>
   );
 }
 

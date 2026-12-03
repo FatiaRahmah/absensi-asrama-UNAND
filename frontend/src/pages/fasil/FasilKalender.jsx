@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
-import { AuthFileLink, Empty, ErrorBox, Loading, Modal, PageHeader, StatCard, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
-import { MONTHS_LONG, fmtDate, pad } from '../../utils.js';
+import { AuthFileLink, Empty, ErrorBox, ExportPreviewModal, Loading, Modal, PageHeader, StatCard, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
+import { MONTHS_LONG, SESI_LABEL, STATUS_LABEL, fmtDate, pad } from '../../utils.js';
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
 
@@ -28,6 +28,7 @@ export default function FasilKalender() {
   const bulan = /^\d{4}-\d{2}$/.test(params.get('bulan') || '') ? params.get('bulan') : `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
   const { data, loading, error, reload } = useFetch(() => api.get(`/binaan/${nim}/kalender`, { bulan }), [nim, bulan]);
   const [edit, setEdit] = useState(null);
+  const [showExportPreview, setShowExportPreview] = useState(false);
   const [izinFilter, setIzinFilter] = useState({ from: '', to: '' });
 
   if (loading && !data) return <Loading />;
@@ -41,18 +42,21 @@ export default function FasilKalender() {
     const t = String(i.tanggal).slice(0, 10);
     return (!izinFilter.from || t >= izinFilter.from) && (!izinFilter.to || t <= izinFilter.to);
   });
-  const exportExcel = async () => {
-    try {
-      await api.download(`/binaan/${nim}/kalender/export`, { bulan }, `riwayat-presensi_${data.penghuni.nim}_${bulan}.xlsx`);
-    } catch (err) {
-      toast(err.message || 'Gagal membuat berkas Excel.', 'error');
-    }
-  };
+  const fileName = `riwayat-presensi_${data.penghuni.nim}_${bulan}.xlsx`;
+  const exportRows = Object.entries(data.hari).sort(([a], [b]) => a.localeCompare(b)).flatMap(([tanggal, sesiData]) =>
+    ['subuh', 'malam'].flatMap(sesi => {
+      const record = sesiData[sesi];
+      return record ? [[
+        fmtDate(tanggal), data.penghuni.nama, data.penghuni.nim, SESI_LABEL[sesi],
+        STATUS_LABEL[record.status] || record.status, record.keterangan || '-'
+      ]] : [];
+    })
+  );
 
   return (
     <>
       <PageHeader title={data.penghuni.nama} subtitle={`Kalender kehadiran binaan • NIM ${data.penghuni.nim}`}>
-        <button className="btn btn-outline" disabled={!Object.keys(data.hari).length} onClick={exportExcel}>📥 Ekspor Excel</button>
+        <button className="btn btn-outline" disabled={!exportRows.length} onClick={() => setShowExportPreview(true)}>📥 Ekspor Excel</button>
         <Link className="btn btn-outline" to="/fasil/rekap">← Kembali ke rekap</Link>
       </PageHeader>
 
@@ -127,6 +131,18 @@ export default function FasilKalender() {
       </div>
 
       {edit && <CorrectionModal edit={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); reload(); toast('Status berhasil dikoreksi.'); }} />}
+      {showExportPreview && (
+        <ExportPreviewModal
+          title="Pratinjau kalender Excel"
+          description={`Kehadiran ${data.penghuni.nama} • Periode ${MONTHS_LONG[m - 1]} ${y}.`}
+          fileName={fileName}
+          columns={['Tanggal', 'Nama Penghuni', 'NIM', 'Sesi', 'Status', 'Keterangan']}
+          rows={exportRows}
+          totalRows={exportRows.length}
+          onClose={() => setShowExportPreview(false)}
+          onDownload={() => api.download(`/binaan/${nim}/kalender/export`, { bulan }, fileName)}
+        />
+      )}
     </>
   );
 }

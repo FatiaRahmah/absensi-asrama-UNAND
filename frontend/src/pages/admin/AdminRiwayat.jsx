@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
-import { AuthImage, Empty, ErrorBox, Loading, Modal, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
-import { SESI_LABEL, fmtDate, mapsUrl, monthEnd, monthStart } from '../../utils.js';
+import { AuthImage, Empty, ErrorBox, ExportPreviewModal, Loading, Modal, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
+import { SESI_LABEL, STATUS_LABEL, fmtDate, mapsUrl, monthEnd, monthStart } from '../../utils.js';
 
 const FILTER_KEYS = ['from', 'to', 'gedung_id', 'kamar_id', 'sesi', 'fasil_id', 'q', 'fasil_q', 'status'];
 
@@ -111,19 +111,12 @@ export default function AdminRiwayat() {
 }
 
 function RekapTab({ filters, mode, update }) {
-  const toast = useToast();
+  const [showExportPreview, setShowExportPreview] = useState(false);
   const query = { ...filters, mode };
   delete query.status;
   const { data, loading, error, reload } = useFetch(() => api.get('/rekap', query), [JSON.stringify(query)]);
   const modes = [['gedung', 'Per Gedung'], ['penghuni', 'Per Penghuni'], ['fasil', 'Per Fasil']];
-
-  const exportExcel = async () => {
-    try {
-      await api.download('/rekap/export', query, `rekap-${mode}_${filters.from}_${filters.to}.xlsx`);
-    } catch (err) {
-      toast(err.message || 'Gagal membuat berkas Excel.', 'error');
-    }
-  };
+  const fileName = `rekap-${mode}_${filters.from}_${filters.to}.xlsx`;
 
   // Gedung/Fasil → daftar penghuni (sesuai gedung/fasil); Penghuni → riwayat absensi penghuni tsb.
   const open = row => {
@@ -138,7 +131,7 @@ function RekapTab({ filters, mode, update }) {
         <div className="tabs compact">
           {modes.map(([k, label]) => <button key={k} className={`tab ${mode === k ? 'active' : ''}`} onClick={() => update({ mode: k })}>{label}</button>)}
         </div>
-        <button className="btn btn-outline" disabled={!data?.rows.length} onClick={exportExcel}>📥 Ekspor Excel</button>
+        <button className="btn btn-outline" disabled={!data?.rows.length} onClick={() => setShowExportPreview(true)}>📥 Ekspor Excel</button>
       </div>
       {mode === 'penghuni' && (filters.gedung_id || filters.fasil_id) && (
         <div className="section-head">
@@ -164,12 +157,25 @@ function RekapTab({ filters, mode, update }) {
           </table>
         </div>
       )}
+      {showExportPreview && data && (
+        <ExportPreviewModal
+          title="Pratinjau rekap Excel"
+          description={`Periode ${fmtDate(filters.from)} – ${fmtDate(filters.to)} • Mode ${mode === 'gedung' ? 'per gedung' : mode === 'fasil' ? 'per fasil' : 'per penghuni'}.`}
+          fileName={fileName}
+          columns={[mode === 'gedung' ? 'Gedung' : mode === 'fasil' ? 'Fasil' : 'Nama Penghuni', 'Keterangan', 'Jumlah Hadir (termasuk terlambat)', 'Izin', 'Alpa', 'Persentase Hadir (%)']}
+          rows={data.rows.map(r => [r.nama, r.sub || '-', r.hadir, r.izin, r.alpa, `${r.persen}%`])}
+          totalRows={data.rows.length}
+          onClose={() => setShowExportPreview(false)}
+          onDownload={() => api.download('/rekap/export', query, fileName)}
+        />
+      )}
     </div>
   );
 }
 
 function RiwayatTab({ filters, page, update }) {
   const toast = useToast();
+  const [showExportPreview, setShowExportPreview] = useState(false);
   const [perPage, setPerPage] = useState(20);
   const query = useMemo(() => ({ ...filters, page, per_page: perPage }), [JSON.stringify(filters), page, perPage]); // eslint-disable-line
   const { data, loading, error, reload } = useFetch(() => api.get('/riwayat', query), [JSON.stringify(query)]);
@@ -179,10 +185,7 @@ function RiwayatTab({ filters, page, update }) {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.perPage)) : 1;
 
-  const exportExcel = async () => {
-    try { await api.download('/riwayat/export', filters, `riwayat-presensi_${filters.from}_${filters.to}.xlsx`); }
-    catch (err) { toast(err.message, 'error'); }
-  };
+  const fileName = `riwayat-presensi_${filters.from}_${filters.to}.xlsx`;
   const doDelete = async () => {
     try { await api.del(`/presensi/${del.id}`); toast('Data presensi dihapus.'); setDel(null); reload(); }
     catch (err) { toast(err.message, 'error'); }
@@ -199,7 +202,7 @@ function RiwayatTab({ filters, page, update }) {
           <select className="form-select" value={perPage} onChange={e => { setPerPage(Number(e.target.value)); update({ page: '' }); }}>
             {[20, 30, 50].map(n => <option key={n} value={n}>{n} / halaman</option>)}
           </select>
-          <button className="btn btn-outline" onClick={exportExcel}>📥 Ekspor Excel (sesuai filter)</button>
+          <button className="btn btn-outline" disabled={!data?.total} onClick={() => setShowExportPreview(true)}>📥 Ekspor Excel (sesuai filter)</button>
         </div>
       </div>
       {loading && !data ? <Loading /> : error ? <ErrorBox message={error} onRetry={reload} /> : !data.rows.length ? <Empty>Tidak ada riwayat untuk filter ini.</Empty> : (
@@ -254,6 +257,22 @@ function RiwayatTab({ filters, page, update }) {
             <button className="btn btn-danger grow" onClick={doDelete}>Ya, hapus</button>
           </div>
         </Modal>
+      )}
+      {showExportPreview && data && (
+        <ExportPreviewModal
+          title="Pratinjau riwayat Excel"
+          description={`Filter aktif • Periode ${fmtDate(filters.from)} – ${fmtDate(filters.to)}. Pratinjau mengikuti halaman ${page}; file memuat semua hasil yang cocok (maksimal 20.000 baris).`}
+          fileName={fileName}
+          columns={['Tanggal', 'Jam', 'NIM', 'Nama Penghuni', 'Gedung', 'Kamar', 'Sesi', 'Status', 'Latitude', 'Longitude', 'Jarak (m)', 'Nama Fasil', 'Keterangan']}
+          rows={data.rows.map(r => [
+            fmtDate(r.tanggal), r.jam || '-', r.nim, r.nama, r.gedung || '-', r.kamar || '-',
+            SESI_LABEL[r.sesi], STATUS_LABEL[r.status] || r.status, r.lat ?? '-', r.lng ?? '-',
+            r.jarak ?? '-', r.fasil || '-', r.keterangan || '-'
+          ])}
+          totalRows={data.total}
+          onClose={() => setShowExportPreview(false)}
+          onDownload={() => api.download('/riwayat/export', filters, fileName)}
+        />
       )}
     </div>
   );

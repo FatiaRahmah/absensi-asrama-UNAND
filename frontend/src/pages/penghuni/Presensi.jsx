@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../api.js';
 import { useAuth } from '../../auth.jsx';
-import { PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
+import { Modal, PageHeader, StatusPill, useFetch, useToast } from '../../components/ui.jsx';
 import { dateKey, SESI_LABEL, fmtMinutes, todayKey } from '../../utils.js';
 
 const SCHEDULE = {
@@ -58,6 +58,7 @@ export default function Presensi() {
   const [simulatedSession, setSimulatedSession] = useState('subuh');
   const [simulatedGps, setSimulatedGps] = useState({ lat: '-0.9175609', long: '100.4539945' });
   const [demoToggleBusy, setDemoToggleBusy] = useState(false);
+  const [showDemoConfirm, setShowDemoConfirm] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
@@ -118,9 +119,7 @@ export default function Presensi() {
     r.jenis_presensi === activeSession && !(demoMode && isReplaceableByDemo(r))
   );
 
-  const toggleDemoMode = async () => {
-    const enabled = !demoMode;
-    if (enabled && !window.confirm('Aktifkan mode demo? Presensi yang berhasil akan disimpan ke database dan ditandai DEMO.')) return;
+  const updateDemoMode = async enabled => {
     setDemoToggleBusy(true);
     try {
       await api.patch('/presensi/demo-mode', { enabled });
@@ -135,6 +134,11 @@ export default function Presensi() {
     } finally {
       setDemoToggleBusy(false);
     }
+  };
+
+  const toggleDemoMode = () => {
+    if (demoMode) updateDemoMode(false);
+    else setShowDemoConfirm(true);
   };
 
   const takeSnapshot = () => {
@@ -214,6 +218,29 @@ export default function Presensi() {
           {demoToggleBusy ? 'Mengubah...' : demoMode ? 'Matikan Mode Demo' : 'Aktifkan Mode Demo'}
         </button>}
       </PageHeader>
+
+      {showDemoConfirm && (
+        <Modal title="Aktifkan mode demo?" onClose={() => setShowDemoConfirm(false)}>
+          <div className="demo-confirm">
+            <div className="demo-confirm-icon" aria-hidden="true">!</div>
+            <p>Mode demo ditujukan untuk pengujian presensi.</p>
+            <div className="demo-confirm-note">
+              Presensi yang berhasil tetap disimpan ke database dan akan ditandai <strong>DEMO</strong>.
+            </div>
+            <div className="btn-row demo-confirm-actions">
+              <button type="button" className="btn btn-outline" onClick={() => setShowDemoConfirm(false)}>
+                Batal
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => {
+                setShowDemoConfirm(false);
+                updateDemoMode(true);
+              }}>
+                Ya, aktifkan demo
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       <div className={`session-banner ${session.key ? 'on' : 'off'}`}>
         {session.key

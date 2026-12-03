@@ -36,6 +36,21 @@ export default function RiwayatPenghuni() {
     }
   };
 
+  const rows = (presensi.data?.records || []).filter(r =>
+    (!statusFilter || r.status === statusFilter) &&
+    (!sesiFilter || r.jenis_presensi === sesiFilter)
+  );
+  const months = new Map();
+  rows.forEach(row => {
+    const month = row.tanggal?.slice(0, 7) || 'lainnya';
+    if (!months.has(month)) months.set(month, []);
+    months.get(month).push(row);
+  });
+  const monthGroups = [...months.entries()].sort(([a], [b]) => b.localeCompare(a));
+  const monthLabel = month => month === 'lainnya'
+    ? 'Tanggal tidak tersedia'
+    : new Date(`${month}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+
   return (
     <>
       <PageHeader title="Pengajuan Izin & Riwayat Presensi" subtitle="Ajukan dispensasi dan pantau status kehadiran Anda." />
@@ -106,33 +121,50 @@ export default function RiwayatPenghuni() {
             </select>
           </div>
         </div>
-        {(() => {
-          const rows = (presensi.data?.records || []).filter(r =>
-            (!statusFilter || r.status === statusFilter) &&
-            (!sesiFilter || r.jenis_presensi === sesiFilter)
-          );
-          if (presensi.loading) return <Loading />;
-          if (!presensi.data?.records.length) return <Empty>Belum ada riwayat presensi.</Empty>;
-          if (!rows.length) return <Empty>Tidak ada riwayat yang cocok dengan filter.</Empty>;
-          return (
-            <div className="table-wrap">
-              <table className="table">
-                <thead><tr><th>Tanggal</th><th>Sesi</th><th>Jam</th><th>Status</th><th>Keterangan</th></tr></thead>
-                <tbody>
-                  {rows.map(r => (
-                    <tr key={r.id}>
-                      <td>{fmtDate(r.tanggal)}</td>
-                      <td>{SESI_LABEL[r.jenis_presensi]}</td>
-                      <td>{r.jam || '-'}</td>
-                      <td><StatusPill status={r.status} /></td>
-                      <td className="muted small">{r.keterangan || '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        {presensi.loading ? <Loading /> : !presensi.data?.records.length ? <Empty>Belum ada riwayat presensi.</Empty> : !rows.length ? <Empty>Tidak ada riwayat yang cocok dengan filter.</Empty> : (
+          <>
+            <p className="attendance-result-count">{rows.length} catatan ditemukan</p>
+            <div className="attendance-month-list">
+              {monthGroups.map(([month, monthRows], index) => {
+                const counts = monthRows.reduce((result, row) => {
+                  result[row.status] = (result[row.status] || 0) + 1;
+                  return result;
+                }, {});
+                return (
+                  <details className="attendance-month" key={month} open={index === 0}>
+                    <summary>
+                      <span className="attendance-month-title">{monthLabel(month)}</span>
+                      <span className="attendance-month-meta">
+                        <span>{monthRows.length} sesi</span>
+                        {['hadir', 'terlambat', 'izin', 'alpa'].filter(status => counts[status]).map(status => (
+                          <span className={`attendance-count ${status}`} key={status}>
+                            {counts[status]} {status}
+                          </span>
+                        ))}
+                      </span>
+                    </summary>
+                    <div className="table-wrap">
+                      <table className="table">
+                        <thead><tr><th>Tanggal</th><th>Sesi</th><th>Jam</th><th>Status</th><th>Keterangan</th></tr></thead>
+                        <tbody>
+                          {monthRows.map(r => (
+                            <tr key={r.id}>
+                              <td>{fmtDate(r.tanggal)}</td>
+                              <td>{SESI_LABEL[r.jenis_presensi]}</td>
+                              <td>{r.jam || '-'}</td>
+                              <td><StatusPill status={r.status} /></td>
+                              <td className="muted small">{r.keterangan || '-'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                );
+              })}
             </div>
-          );
-        })()}
+          </>
+        )}
       </div>
     </>
   );

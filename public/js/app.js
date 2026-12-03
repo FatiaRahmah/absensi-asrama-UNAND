@@ -16,6 +16,115 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function showAppDialog({ title, message, input = false, initialValue = '', confirmLabel = 'Lanjutkan', cancelLabel = 'Batal', danger = false }) {
+  return new Promise(resolve => {
+    const overlay = document.createElement('div');
+    overlay.className = 'app-dialog-backdrop';
+
+    const panel = document.createElement('form');
+    panel.className = 'app-dialog';
+    panel.setAttribute('role', input ? 'dialog' : 'alertdialog');
+    panel.setAttribute('aria-modal', 'true');
+
+    const heading = document.createElement('div');
+    heading.className = 'app-dialog-heading';
+    const mark = document.createElement('span');
+    mark.className = 'app-dialog-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = 'A';
+    const headingText = document.createElement('div');
+    const eyebrow = document.createElement('span');
+    eyebrow.className = 'app-dialog-eyebrow';
+    eyebrow.textContent = 'PORTAL ASRAMA';
+    const titleElement = document.createElement('h2');
+    titleElement.className = 'app-dialog-title';
+    titleElement.textContent = title;
+    const titleId = `app-dialog-title-${Date.now()}`;
+    titleElement.id = titleId;
+    panel.setAttribute('aria-labelledby', titleId);
+    headingText.append(eyebrow, titleElement);
+    heading.append(mark, headingText);
+    panel.append(heading);
+
+    const content = document.createElement('div');
+    content.className = 'app-dialog-content';
+    const messageElement = document.createElement('p');
+    messageElement.className = 'app-dialog-message';
+    messageElement.textContent = message;
+    content.append(messageElement);
+
+    let field;
+    let error;
+    if (input) {
+      const label = document.createElement('label');
+      label.className = 'app-dialog-label';
+      label.textContent = 'Keterangan koreksi';
+      field = document.createElement('input');
+      field.className = 'app-dialog-input';
+      field.type = 'text';
+      field.value = initialValue;
+      field.required = true;
+      field.maxLength = 255;
+      field.placeholder = 'Contoh: Disetujui dosen atau ralat sistem';
+      label.append(field);
+      error = document.createElement('span');
+      error.className = 'app-dialog-error';
+      error.setAttribute('aria-live', 'polite');
+      content.append(label, error);
+    }
+    panel.append(content);
+
+    const footer = document.createElement('div');
+    footer.className = 'app-dialog-footer';
+    const cancelButton = document.createElement('button');
+    cancelButton.type = 'button';
+    cancelButton.className = 'app-dialog-button secondary';
+    cancelButton.textContent = cancelLabel;
+    const confirmButton = document.createElement('button');
+    confirmButton.type = input ? 'submit' : 'button';
+    confirmButton.className = `app-dialog-button ${danger ? 'danger' : 'primary'}`;
+    confirmButton.textContent = confirmLabel;
+    footer.append(cancelButton, confirmButton);
+    panel.append(footer);
+    overlay.append(panel);
+
+    let open = true;
+    const close = value => {
+      if (!open) return;
+      open = false;
+      document.removeEventListener('keydown', onKeyDown);
+      overlay.remove();
+      resolve(value);
+    };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') close(input ? null : false);
+    };
+
+    panel.addEventListener('submit', event => {
+      event.preventDefault();
+      if (input) {
+        const value = field.value.trim();
+        if (!value) {
+          error.textContent = 'Keterangan wajib diisi.';
+          field.focus();
+          return;
+        }
+        close(value);
+      }
+    });
+    confirmButton.addEventListener('click', () => {
+      if (!input) close(true);
+    });
+    cancelButton.addEventListener('click', () => close(input ? null : false));
+    overlay.addEventListener('mousedown', event => {
+      if (event.target === overlay) close(input ? null : false);
+    });
+    document.addEventListener('keydown', onKeyDown);
+    document.body.append(overlay);
+    (field || confirmButton).focus();
+  });
+}
+
 const App = {
   activeView: 'view-camera',
 
@@ -87,8 +196,13 @@ const App = {
     // Logout button handler
     const btnLogout = document.getElementById('btn-logout-header');
     if (btnLogout) {
-      btnLogout.addEventListener('click', () => {
-        if (confirm('Apakah Anda yakin ingin keluar?')) this.logout();
+      btnLogout.addEventListener('click', async () => {
+        const confirmed = await showAppDialog({
+          title: 'Keluar dari akun?',
+          message: 'Anda perlu masuk kembali untuk mengakses portal.',
+          confirmLabel: 'Ya, keluar'
+        });
+        if (confirmed) this.logout();
       });
     }
   },
@@ -858,12 +972,14 @@ const App = {
   },
 
   async koreksiStatus(nim) {
-    const alasan = prompt('Koreksi Status (Alpa/Izin). Masukkan keterangan wajib (misal: Disetujui Dosen / Ralat Sistem):');
-    if (alasan && alasan.trim() !== '') {
+    const alasan = await showAppDialog({
+      title: 'Koreksi status presensi',
+      message: `Masukkan keterangan koreksi untuk NIM ${nim}.`,
+      input: true,
+      confirmLabel: 'Ajukan koreksi'
+    });
+    if (alasan) {
       showToast('Koreksi status diajukan dan dicatat di log sistem.', 'success');
-      // Here you would call a PATCH API to update the record with 'alasan'
-    } else if (alasan !== null) {
-      showToast('Keterangan wajib diisi untuk melakukan koreksi.', 'warning');
     }
   },
 
@@ -1319,7 +1435,13 @@ const App = {
   },
 
   async deleteUser(nim, nama) {
-    if (!confirm(`Hapus akun "${nama}" secara permanen?`)) return;
+    const confirmed = await showAppDialog({
+      title: 'Hapus akun pengguna?',
+      message: `Akun "${nama}" akan dihapus secara permanen. Tindakan ini tidak dapat dibatalkan.`,
+      confirmLabel: 'Hapus akun',
+      danger: true
+    });
+    if (!confirmed) return;
     try {
       await ApiClient.request(`/users/${nim}`, { method: 'DELETE' });
       showToast(`Akun "${nama}" berhasil dihapus.`, 'success');

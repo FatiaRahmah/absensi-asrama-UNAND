@@ -16,6 +16,24 @@ function monthRange(dateKey) {
 }
 
 const isDateKey = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
+const formatReportDate = value => {
+	const [year, month, day] = value.split('-').map(Number);
+	return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+		.format(new Date(year, month - 1, day));
+};
+
+function exportFilterSummary(filters) {
+	const details = [
+		filters.sesi && `Sesi ${SESI[filters.sesi]?.label || filters.sesi}`,
+		filters.status && `Status ${filters.status}`,
+		filters.gedung_id && `ID gedung ${filters.gedung_id}`,
+		filters.kamar_id && `ID kamar ${filters.kamar_id}`,
+		filters.fasil_id && `Fasil ${filters.fasil_id}`,
+		filters.q && `Kata kunci "${String(filters.q).trim()}"`,
+		filters.fasil_q && `Fasil "${String(filters.fasil_q).trim()}"`
+	].filter(Boolean);
+	return details.length ? ` • Filter: ${details.join(', ')}` : '';
+}
 
 function zeroCounts() {
 	return { hadir: 0, izin: 0, alpa: 0, belum: 0, total: 0, persen: 0 };
@@ -26,35 +44,106 @@ function attendancePercent(hadir, izin, alpa) {
 	return percent(num(hadir), total);
 }
 
-async function sendExcel(ctx, filename, sheetName, headers, rows) {
+async function sendExcel(ctx, filename, sheetName, headers, rows, { title, subtitle }) {
 	const workbook = new ExcelJS.Workbook();
 	workbook.creator = 'Portal Asrama UNAND';
-	const worksheet = workbook.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 1 }] });
+	workbook.title = title;
+	workbook.subject = subtitle;
+	workbook.created = new Date();
+	workbook.modified = workbook.created;
+	const worksheet = workbook.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 5 }] });
 	worksheet.columns = headers.map((header, index) => {
 		const width = rows.reduce((max, row) => Math.max(max, String(row[index] ?? '').length), header.length);
-		return { header, key: `column${index + 1}`, width: Math.min(48, Math.max(12, width + 2)) };
+		return { key: `column${index + 1}`, width: Math.min(48, Math.max(12, width + 2)) };
 	});
-	rows.forEach(row => worksheet.addRow(row));
-	worksheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: headers.length } };
-	const headerRow = worksheet.getRow(1);
-	headerRow.height = 30;
-	headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-	headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B7A48' } };
-	headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-	worksheet.eachRow((row, rowNumber) => {
-		if (rowNumber > 1) {
-			row.alignment = { vertical: 'middle' };
-			if (rowNumber % 2 === 0) row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F7F4' } };
-			row.eachCell((cell, columnNumber) => {
-				if (typeof cell.value === 'number') {
-					const columnName = headers[columnNumber - 1].toLowerCase();
-					cell.numFmt = columnName.includes('persentase') ? '0.0"%"'
-						: columnName.includes('latitude') || columnName.includes('longitude') ? '0.000000' : '#,##0';
-					cell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+	const titleRow = worksheet.addRow(['PORTAL ASRAMA • UNIVERSITAS ANDALAS']);
+	worksheet.mergeCells(1, 1, 1, headers.length);
+	titleRow.height = 34;
+	titleRow.eachCell({ includeEmpty: true }, cell => {
+		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF075933' } };
+		cell.font = { name: 'Aptos Display', size: 16, bold: true, color: { argb: 'FFFFFFFF' } };
+		cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+	});
+
+	const subtitleRow = worksheet.addRow([title]);
+	worksheet.mergeCells(2, 1, 2, headers.length);
+	subtitleRow.height = 26;
+	subtitleRow.eachCell({ includeEmpty: true }, cell => {
+		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8F6EE' } };
+		cell.font = { name: 'Aptos', size: 12, bold: true, color: { argb: 'FF075933' } };
+		cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+	});
+
+	const exportedAt = new Intl.DateTimeFormat('id-ID', {
+		dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Jakarta'
+	}).format(new Date());
+	const metadataRow = worksheet.addRow([`${subtitle}  •  ${rows.length} baris  •  Diekspor ${exportedAt} WIB`]);
+	worksheet.mergeCells(3, 1, 3, headers.length);
+	metadataRow.height = 22;
+	metadataRow.eachCell({ includeEmpty: true }, cell => {
+		cell.font = { name: 'Aptos', size: 10, color: { argb: 'FF475569' } };
+		cell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+	});
+	worksheet.addRow([]);
+	worksheet.getRow(4).height = 8;
+
+	const headerRow = worksheet.addRow(headers);
+	headerRow.height = 32;
+	headerRow.eachCell(cell => {
+		cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B7A48' } };
+		cell.font = { name: 'Aptos', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+		cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+		cell.border = { bottom: { style: 'medium', color: { argb: 'FF075933' } } };
+	});
+
+	rows.forEach((values, index) => {
+		const row = worksheet.addRow(values);
+		row.height = 23;
+		row.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
+			const header = headers[columnNumber - 1].toLowerCase();
+			cell.font = { name: 'Aptos', size: 10, color: { argb: 'FF1F2937' } };
+			cell.alignment = { vertical: 'middle', wrapText: true };
+			cell.border = { bottom: { style: 'hair', color: { argb: 'FFE2E8F0' } } };
+			if (index % 2 === 1) {
+				cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F8F5' } };
+			}
+			if (typeof cell.value === 'number') {
+				cell.numFmt = header.includes('persentase') ? '0.0"%"'
+					: header.includes('latitude') || header.includes('longitude') ? '0.000000' : '#,##0';
+				cell.alignment = { horizontal: 'right', vertical: 'middle', wrapText: true };
+			}
+			if (header === 'status') {
+				const status = String(cell.value).toLowerCase();
+				const colors = {
+					hadir: ['FFE8F6EE', 'FF075933'],
+					terlambat: ['FFFFF4D6', 'FF92400E'],
+					izin: ['FFFFF4D6', 'FF92400E'],
+					alpa: ['FFFEE2E2', 'FFB91C1C']
+				};
+				const [fill, color] = colors[status] || [];
+				if (fill) {
+					cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fill } };
+					cell.font = { name: 'Aptos', size: 10, bold: true, color: { argb: color } };
 				}
-			});
-		}
+			}
+			if (header.includes('persentase') && typeof cell.value === 'number') {
+				cell.font = {
+					name: 'Aptos', size: 10, bold: true,
+					color: { argb: cell.value >= 85 ? 'FF075933' : 'FFB45309' }
+				};
+			}
+		});
 	});
+	worksheet.autoFilter = {
+		from: { row: headerRow.number, column: 1 },
+		to: { row: headerRow.number + rows.length, column: headers.length }
+	};
+	worksheet.pageSetup = {
+		orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+		paperSize: 9, margins: { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 }
+	};
+	worksheet.headerFooter.oddFooter = '&LPortal Asrama UNAND&CHalaman &P dari &N&RInternal';
 	const buffer = await workbook.xlsx.writeBuffer();
 	ctx.set('Content-Disposition', `attachment; filename="${filename}"`);
 	ctx.type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -416,13 +505,17 @@ async function rekap(ctx) {
 
 async function rekapExport(ctx) {
 	await rekap(ctx);
-	const { mode, from, to, rows } = ctx.body;
+	const { mode, from, to, sesi, rows } = ctx.body;
 	const header = [
 		mode === 'gedung' ? 'Gedung' : mode === 'fasil' ? 'Fasil' : 'Nama Penghuni',
 		'Keterangan', 'Jumlah Hadir (termasuk terlambat)', 'Izin', 'Alpa', 'Persentase Hadir (%)'
 	];
 	const dataRows = rows.map(r => [r.nama, r.sub, r.hadir, r.izin, r.alpa, r.persen]);
-	await sendExcel(ctx, `rekap-${mode}.xlsx`, `Rekap ${mode}`, header, dataRows);
+	const modeLabel = mode === 'gedung' ? 'Per Gedung' : mode === 'fasil' ? 'Per Fasil' : 'Per Penghuni';
+	await sendExcel(ctx, `rekap-${mode}.xlsx`, `Rekap ${mode}`, header, dataRows, {
+		title: `Rekap Kehadiran ${modeLabel}`,
+		subtitle: `Periode ${formatReportDate(from)} sampai ${formatReportDate(to)}${exportFilterSummary(ctx.query)}`
+	});
 }
 
 /* ----------------------------- RIWAYAT ----------------------------- */
@@ -497,7 +590,13 @@ async function riwayatExport(ctx) {
 		({ hadir: 'Hadir', terlambat: 'Terlambat', izin: 'Izin', alpa: 'Alpa' })[r.status] || r.status,
 		r.lat, r.lng, r.jarak, r.fasil, r.keterangan
 	]);
-	await sendExcel(ctx, 'riwayat-presensi.xlsx', 'Riwayat Presensi', header, dataRows);
+	const range = monthRange(todayKey());
+	const from = isDateKey(ctx.query.from) ? ctx.query.from : range.from;
+	const to = isDateKey(ctx.query.to) ? ctx.query.to : range.to;
+	await sendExcel(ctx, 'riwayat-presensi.xlsx', 'Riwayat Presensi', header, dataRows, {
+		title: 'Riwayat Detail Presensi',
+		subtitle: `Periode ${formatReportDate(from)} sampai ${formatReportDate(to)}${exportFilterSummary(ctx.query)}`
+	});
 }
 
 /* ------------------------- KALENDER BINAAN ------------------------- */
@@ -543,6 +642,7 @@ async function kalenderBinaan(ctx) {
 async function kalenderBinaanExport(ctx) {
 	await kalenderBinaan(ctx);
 	const { bulan, hari, penghuni } = ctx.body;
+	const range = monthRange(`${bulan}-01`);
 	const header = ['Tanggal', 'Nama Penghuni', 'NIM', 'Sesi', 'Status', 'Keterangan'];
 	const dataRows = [];
 	Object.entries(hari).sort(([a], [b]) => a.localeCompare(b)).forEach(([tanggal, sesiData]) => {
@@ -554,7 +654,10 @@ async function kalenderBinaanExport(ctx) {
 			}
 		});
 	});
-	await sendExcel(ctx, `riwayat-binaan-${bulan}.xlsx`, 'Riwayat Presensi', header, dataRows);
+	await sendExcel(ctx, `riwayat-binaan-${bulan}.xlsx`, 'Riwayat Presensi', header, dataRows, {
+		title: `Riwayat Presensi Binaan • ${penghuni.nama}`,
+		subtitle: `Periode ${formatReportDate(range.from)} sampai ${formatReportDate(range.to)} • NIM ${penghuni.nim}`
+	});
 }
 
 module.exports = {
