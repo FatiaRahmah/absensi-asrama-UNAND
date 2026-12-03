@@ -29,7 +29,7 @@ function FilterBar({ filters, gedungs, fasils, onApply, showMode, mode, riwayat 
   const set = (k, v) => setDraft(d => ({ ...d, [k]: v, ...(k === 'gedung_id' ? { kamar_id: '' } : {}) }));
 
   return (
-    <form className="card filter-bar" onSubmit={e => { e.preventDefault(); onApply(draft); }}>
+    <form className="card filter-bar admin-history-filter" onSubmit={e => { e.preventDefault(); onApply(draft); }}>
       <label className="form-group"><span className="form-label">Dari</span>
         <input type="date" className="form-input" value={draft.from || ''} onChange={e => set('from', e.target.value)} /></label>
       <label className="form-group"><span className="form-label">Sampai</span>
@@ -72,7 +72,7 @@ function FilterBar({ filters, gedungs, fasils, onApply, showMode, mode, riwayat 
             </select></label>
         </>
       )}
-      <div className="filter-actions">
+      <div className="filter-actions admin-history-filter-actions">
         <button className="btn btn-primary">Terapkan</button>
         <button type="button" className="btn btn-outline" onClick={() => onApply({ from: monthStart(), to: monthEnd() }, true)}>Reset</button>
       </div>

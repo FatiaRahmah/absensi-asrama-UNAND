@@ -118,6 +118,8 @@ button { font-family: inherit; }
 .form-error { background: var(--red-bg); color: var(--red); padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 13px; }
 .filter-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 14px; align-items: end; }
 .filter-bar .form-group { margin-bottom: 0; } .filter-actions { display: flex; gap: 8px; }
+.admin-history-filter { row-gap: 12px; }
+.admin-history-filter-actions { grid-column: 1 / -1; justify-content: flex-end; padding-top: 12px; border-top: 1px solid var(--border); }
 .filter-bar.inline { display: flex; gap: 12px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; } .filter-bar.inline .form-input { max-width: 320px; } .filter-bar.inline .form-select { max-width: 180px; }
 .inline-form { display: flex; gap: 10px; margin-top: 8px; }
 
@@ -750,6 +752,7 @@ button { font-family: inherit; }
   .filter-bar.inline { align-items: stretch; }
   .filter-bar.inline .form-input, .filter-bar.inline .form-select { max-width: none; width: 100%; }
   .filter-actions, .filter-actions .btn { width: 100%; }
+  .admin-history-filter-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inline-form { flex-direction: column; }
   .tabs { overflow-x: auto; scrollbar-width: none; width: 100%; }
   .tab { white-space: nowrap; min-height: 44px; }
